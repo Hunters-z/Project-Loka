@@ -6,14 +6,13 @@
 
 Loka Muse is a lightweight AI agent that runs on Termux (Android), a Linux
 VPS, or a local server. No built-in local model and no dependencies: Loka
-forwards chats to OpenAI-compatible provider APIs — via 9router-nano, or
-directly to Groq, OpenRouter, Gemini, DeepSeek, and similar. All settings
-are done through the Web UI at `http://127.0.0.1:8088`.
+forwards chats to OpenAI-compatible provider APIs — directly to
+Groq, OpenRouter, Gemini, DeepSeek, and similar, or via 9router-nano
+(optional, for multi-provider). All settings are done through the
+Web UI at `http://127.0.0.1:8088`.
 
 > Built from an open-source base that has been fixed and developed
-> further. Full guide (Termux installation, providers, workflow,
-> Telegram) in [`README-DETAIL.md`](README-DETAIL.md)
-> (in Indonesian).
+> further.
 
 ## Table of contents
 
@@ -31,50 +30,55 @@ are done through the Web UI at `http://127.0.0.1:8088`.
 ## Requirements
 
 - Python 3 (stdlib only, no `pip install`)
-- An OpenAI-compatible provider API (9router-nano, or direct)
+- An OpenAI-compatible provider API (direct, or via 9router-nano)
 - Optional: Android 11+ with Chrome + wireless debugging (Browser
   plugin), a Telegram bot (workflow digests)
 
 ## Installation
 
-### A. With 9router-nano (recommended if you run your own router)
+Follow these steps to run Loka:
 
-9router-nano is a lightweight router that sits between Loka and your
-providers. Start it first — it listens on port 20128.
+### 1. Get the code
 
-1. Start 9router-nano. In its dashboard, create a Provider **NODE** and
-   then a **CONNECTION** under it — a Node alone is not routable; without
-   a Connection, chats return 502. Note the API key from the nano
-   dashboard.
-2. Create an API key for Loka itself (once only):
+```bash
+git clone https://github.com/Hunters-z/Project-Loka
+cd Project-Loka
+```
+
+Or download the ZIP from https://github.com/Hunters-z/Project-Loka
+and extract it.
+
+### 2. Requirements
+
+- Python 3 (stdlib only, no `pip install`).
+- An OpenAI-compatible provider API (direct, or via 9router-nano —
+  see the optional section below).
+
+### 3. Create an API key (once only)
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(24))"
 ```
 
-3. Start Loka:
+### 4. Start the server
 
 ```bash
-LOKA_API_KEY='<key-from-step-2>' LOKA_PORT=8088 python3 agent/server.py
+LOKA_API_KEY='<key-from-step-3>' LOKA_PORT=8088 python3 agent/server.py
 ```
 
-4. Open `http://127.0.0.1:8088` and enter the same key when asked. In
-   the provider settings, add a provider pointing at nano:
+The server only listens on `127.0.0.1:8088` — access from outside
+needs an SSH tunnel or your own reverse proxy.
 
-   - `base_url`: `http://127.0.0.1:20128/v1`
-   - `model`: as exposed by nano (for example `<provider>/<model>`)
-   - `api_key`: the nano API key from step 1
+> On Termux (Android phone) or a VPS/Linux, the commands are the
+> same; only where you run them differs.
 
-On Termux (Android phone) both nano and Loka run on the phone; on a
-VPS/Linux both run on the server. The commands are the same. Loka only
-listens on `127.0.0.1` — access from outside needs an SSH tunnel or
-your own reverse proxy.
+### 5. Open the Web UI
 
-### B. Without 9router (direct providers)
+Open `http://127.0.0.1:8088` and enter the same key when asked.
 
-Skip the router and talk to providers directly. Start Loka exactly as
-in path A, steps 2–3, then add providers in the Web UI (or in
-`data/providers.json`):
+### 6. Add providers directly
+
+Add providers in the Web UI (or in `data/providers.json`):
 
 | Provider | `base_url` | Notes |
 |---|---|---|
@@ -83,9 +87,33 @@ in path A, steps 2–3, then add providers in the Web UI (or in
 | Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | Model `gemini-3.5-flash-lite` tested working |
 | DeepSeek | `https://api.deepseek.com/v1` | API key from DeepSeek |
 
-Each provider needs its own `api_key`. Providers can be mixed:
-9router-nano + direct providers together. Failover runs in order
+Each provider needs its own `api_key`. Failover runs in order
 automatically if one fails (including 429/quota).
+
+### Optional extra: 9router-nano for multi-provider
+
+9router-nano is an OPTIONAL extra router — useful if you want to
+route many providers through a single endpoint. Loka works fine
+without nano (step 6 above is enough).
+
+To download, build, and run nano, follow the Quick start in its
+repo: https://github.com/Hunters-z/9Router-nano (build needs
+Go 1.27+ + Bun; nano listens on :20128; the dashboard's first login
+password is `123456` — change it).
+
+Once nano is running, only the Loka side needs setting up:
+
+- In the nano dashboard, create a Provider **NODE** and then a
+  **CONNECTION** under it — a Node alone is not routable; without
+  a Connection, chats return 502. Note the API key from the nano
+  dashboard.
+- In Loka's provider settings, add a provider pointing at nano:
+
+  - `base_url`: `http://127.0.0.1:20128/v1`
+  - `model`: as exposed by nano (for example `<provider>/<model>`)
+  - `api_key`: the nano API key from the dashboard
+
+Providers can be mixed: 9router-nano + direct providers together.
 
 ### Browser agent plugin (optional)
 
