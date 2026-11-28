@@ -1,0 +1,7 @@
+{
+  "data_dir": "data",
+  "telegram": {
+    "bot_token": "ISI_BOT_TOKEN_TELEGRAM_DI_SINI",
+    "chat_id": ""
+  }
+}
