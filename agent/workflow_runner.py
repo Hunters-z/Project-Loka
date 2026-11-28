@@ -136,7 +136,11 @@ def valid_cron(expr):
 
 
 def cron_matches(expr, dt):
-    """expr: 'menit jam tgl bln hari-minggu' (0=Min, 6=Sab, 7=Min)."""
+    """expr: 'menit jam tgl bln hari-minggu' (0=Min, 6=Sab, 7=Min).
+    Bukan string (angka/null/list dari JSON rusak) -> tidak pernah cocok,
+    supaya satu workflow rusak tidak mematikan daemon/scheduler."""
+    if not isinstance(expr, str):
+        return False
     try:
         minute, hour, dom, month, dow = expr.split()
     except ValueError:
@@ -185,7 +189,7 @@ def prev_runs(expr, count=1):
 _DANGEROUS_NETS = [
     # loopback, RFC1918, link-local, unspecified, multicast — JANGAN pakai
     # ip.is_private (terlalu luas: ikut memblokir 198.18.0.0/15 yang dipakai
-    # CDN TechCrunch dkk).
+    # CDN TechCrunch dkk — sengaja tetap diizinkan, lihat komentar di bawah).
     ipaddress.ip_network("127.0.0.0/8"),
     ipaddress.ip_network("10.0.0.0/8"),
     ipaddress.ip_network("172.16.0.0/12"),
@@ -193,6 +197,18 @@ _DANGEROUS_NETS = [
     ipaddress.ip_network("169.254.0.0/16"),
     ipaddress.ip_network("0.0.0.0/8"),
     ipaddress.ip_network("224.0.0.0/4"),
+    # CGNAT (100.64/10) sering dipakai operator seluler untuk layanan dalam.
+    ipaddress.ip_network("100.64.0.0/10"),
+    # Dokumentasi / reserved — bukan alamat host publik.
+    ipaddress.ip_network("192.0.0.0/24"),
+    ipaddress.ip_network("192.0.2.0/24"),
+    ipaddress.ip_network("198.51.100.0/24"),
+    ipaddress.ip_network("203.0.113.0/24"),
+    ipaddress.ip_network("240.0.0.0/4"),
+    # IPv4-mapped IPv6 (::ffff:127.0.0.1) dan NAT64 (64:ff9b::/96)
+    # membungkus alamat IPv4 — harus ikut diblokir.
+    ipaddress.ip_network("::ffff:0:0/96"),
+    ipaddress.ip_network("64:ff9b::/96"),
     ipaddress.ip_network("::1/128"),
     ipaddress.ip_network("fc00::/7"),
     ipaddress.ip_network("fe80::/10"),
@@ -202,8 +218,19 @@ _DANGEROUS_NETS = [
 
 
 def _ip_is_dangerous(ip):
-    """True kalau IP mengarah ke jaringan dalam (loopback/RFC1918/dll)."""
-    return any(ip in net for net in _DANGEROUS_NETS)
+    """True kalau IP mengarah ke jaringan dalam (loopback/RFC1918/dll).
+    Alamat IPv6 yang membungkus IPv4 (mapped / 6to4 / Teredo) dibuka
+    bungkusnya dulu — ::ffff:127.0.0.1 harus ketahuan sebagai 127.0.0.1."""
+    if any(ip in net for net in _DANGEROUS_NETS):
+        return True
+    v4 = getattr(ip, "ipv4_mapped", None)
+    if v4 is None:
+        v4 = getattr(ip, "sixtofour", None)
+    if v4 is None:
+        v4 = getattr(ip, "teredo", None)
+    if v4 is not None:
+        return any(v4 in net for net in _DANGEROUS_NETS)
+    return False
 
 
 def _safe_fetch_url(url):
@@ -214,7 +241,9 @@ def _safe_fetch_url(url):
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError(f"skema URL tidak diizinkan: {parsed.scheme or '-'}")
-    host = (parsed.hostname or "").lower()
+    # Normalisasi: trailing dot ("localhost.", "127.0.0.1.") sama saja
+    # dengan tanpa dot di DNS — kupas dulu sebelum semua pengecekan.
+    host = (parsed.hostname or "").lower().rstrip(".")
     if not host or host == "localhost" or host.endswith(
             (".localhost", ".local", ".internal", ".lan", ".home", ".corp")):
         raise ValueError(f"hostname tidak diizinkan: {host or '-'}")
@@ -250,12 +279,29 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
 
 # ---------------- RSS ----------------
 
+# Batas ukuran feed RSS (2 MB): feed tanpa batas bisa menghabiskan memori
+# daemon; parser stdlib juga meng-expand entitas XML internal (Billion
+# Laughs), jadi DTD dengan <!ENTITY ditolak mentah-mentah — feed RSS
+# yang sah tidak memakai entitas kustom.
+MAX_RSS_BYTES = 2_000_000
+
+
 def fetch_rss(url, timeout=20):
     _safe_fetch_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": "workflow/1.0"})
     opener = urllib.request.build_opener(_SafeRedirect())
     with opener.open(req, timeout=timeout) as resp:
-        raw = resp.read()
+        try:
+            clen = int(resp.headers.get("Content-Length") or 0)
+        except ValueError:
+            clen = 0
+        if clen > MAX_RSS_BYTES:
+            raise ValueError(f"feed RSS terlalu besar (Content-Length {clen} byte)")
+        raw = resp.read(MAX_RSS_BYTES + 1)
+        if len(raw) > MAX_RSS_BYTES:
+            raise ValueError("feed RSS terlalu besar (melebihi 2 MB)")
+    if b"<!ENTITY" in raw:
+        raise ValueError("feed RSS memakai entitas XML (<!ENTITY) — ditolak")
     root = ET.fromstring(raw)
     items = []
     # RSS 2.0: channel/item ; Atom: entry — cocokkan nama lokal tag, karena
@@ -451,6 +497,14 @@ def step_telegram(ctx, step, config):
         log("  telegram dilewati (bot token / chat id belum diisi di config.json)")
         ctx["telegram_sent"] = False
         return
+    # chat_id hanya boleh ID numerik (bisa negatif untuk grup) atau
+    # @username channel — penulis workflow tidak boleh mengarahkan
+    # digest ke sembarang tujuan lewat nilai aneh.
+    import re as _re
+    if not _re.fullmatch(r"-?\d+|@[A-Za-z0-9_]{5,}", str(chat_id)):
+        log(f"  telegram dilewati (chat_id tidak valid: {str(chat_id)[:40]})")
+        ctx["telegram_sent"] = False
+        return
     payload = json.dumps({"chat_id": chat_id, "text": ctx.get("message", "")}).encode()
     req = urllib.request.Request(
         f"https://api.telegram.org/bot{token}/sendMessage",
@@ -467,8 +521,32 @@ def step_telegram(ctx, step, config):
         ctx["telegram_sent"] = False
 
 
+def _safe_data_path(data_dir, name):
+    """Nama file dari workflow JSON harus basename aman di dalam data_dir:
+    tolak path absolut, pemisah folder, dan '..' — supaya step file/csv
+    tidak bisa menulis ke luar folder data."""
+    name = str(name or "").strip()
+    if not name or name != Path(name).name or ".." in name:
+        raise ValueError(f"nama file tidak aman: {name}")
+    target = (data_dir / name).resolve()
+    try:
+        target.relative_to(data_dir.resolve())
+    except ValueError:
+        raise ValueError(f"nama file di luar folder data: {name}")
+    return target
+
+
+def _csv_cell(v):
+    """Netralisasi formula spreadsheet: nilai yang diawali = + - @ (atau
+    tab/CR) diberi awalan ' supaya Excel/Sheets tidak mengeksekusinya."""
+    s = "" if v is None else str(v)
+    if s[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
 def step_csv(ctx, step, data_dir):
-    path = data_dir / step.get("file", "backlog.csv")
+    path = _safe_data_path(data_dir, step.get("file", "backlog.csv"))
     columns = step.get("columns", ["tanggal", "judul", "link", "sumber"])
     today = now_wib().strftime("%Y-%m-%d")
     is_new = not path.exists() or path.stat().st_size == 0
@@ -485,16 +563,17 @@ def step_csv(ctx, step, data_dir):
                 row["risiko"] = it.get("risiko", "")
             if "status" in columns:
                 row["status"] = it.get("status", "")
-            w.writerow({c: row.get(c, "") for c in columns})
+            w.writerow({c: _csv_cell(row.get(c, "")) for c in columns})
     log(f"  csv -> {len(ctx['items'])} baris ke {path.name}")
 
 
 def step_file(ctx, step, data_dir):
     name = step.get("file", "digest.txt")
-    path = data_dir / now_wib().strftime("%Y-%m-%d") / name
+    safe = _safe_data_path(data_dir, name)
+    path = data_dir / now_wib().strftime("%Y-%m-%d") / safe.name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(ctx.get("message", ""), encoding="utf-8")
-    (data_dir / f"latest-{name}").write_text(ctx.get("message", ""), encoding="utf-8")
+    (data_dir / f"latest-{safe.name}").write_text(ctx.get("message", ""), encoding="utf-8")
     log(f"  file -> {path}")
 
 
@@ -584,7 +663,11 @@ def main():
         for wid, (_, wf) in workflows.items():
             for s in wf.get("steps", []):
                 if s.get("type") == "schedule":
-                    nxt = next_runs(s["cron"], 1)
+                    try:
+                        nxt = next_runs(s["cron"], 1)
+                    except Exception as e:
+                        log(f"  {wid}: cron rusak ({s.get('cron')!r}): {e}")
+                        continue
                     log(f"  {wid}: cron {s['cron']} -> {nxt[0].strftime('%a %d %b %H:%M') if nxt else '-'}")
         try:
             while True:
@@ -595,22 +678,33 @@ def main():
                         if s.get("type") != "schedule":
                             continue
                         key = f"{wid}|{s.get('cron')}"
-                        if cron_matches(s["cron"], now) and state.get(key) != stamp:
+                        try:
+                            due_now = cron_matches(s["cron"], now)
+                            prev = prev_runs(s["cron"], 1) if not due_now else []
+                        except Exception as e:
+                            log(f"  {wid}: jadwal rusak ({s.get('cron')!r}): {e}")
+                            continue
+                        if due_now and state.get(key) != stamp:
                             state[key] = stamp
                             state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
-                            run_workflow(wf, config, data_dir)
+                            try:
+                                run_workflow(wf, config, data_dir)
+                            except Exception as e:
+                                log(f"  {wid}: gagal jalan: {e}")
                         else:
                             # Catch-up: jadwal terakhir terlewat (daemon sempat
                             # mati) dan masih dalam 60 menit -> jalankan SEKALI
                             # saja. Lebih dari 60 menit = hangus, bukan burst.
-                            prev = prev_runs(s["cron"], 1)
                             if prev:
                                 due = prev[0]
                                 due_stamp = due.strftime("%Y-%m-%d %H:%M")
                                 if state.get(key) != due_stamp and (now - due).total_seconds() <= 3600:
                                     state[key] = due_stamp
                                     state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
-                                    run_workflow(wf, config, data_dir)
+                                    try:
+                                        run_workflow(wf, config, data_dir)
+                                    except Exception as e:
+                                        log(f"  {wid}: gagal jalan: {e}")
                 time.sleep(20)
         except KeyboardInterrupt:
             log("daemon berhenti.")

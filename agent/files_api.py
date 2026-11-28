@@ -9,6 +9,7 @@
 #   ditolak, supaya token tidak bocor ke chat.
 # - Setiap tulis menyimpan versi lama sebagai <nama>.bak di sebelahnya.
 import os
+import secrets
 from pathlib import Path
 
 LOKA_ROOT = Path(__file__).parent.parent
@@ -68,9 +69,28 @@ def _is_blocked(target):
     return target.suffix.lower() in BLOCKED_SUFFIXES
 
 
+def _is_loka_secret(target):
+    """True kalau file ini rahasia server Loka (di bawah data/) — API key
+    provider, token Telegram, sesi chat, memori, state workflow, dll.
+    File-file ini TIDAK boleh dibaca/ditulis/diarsip lewat API file
+    project: model yang membaca project "Loka Muse" tidak boleh
+    mendapatkan rahasianya lewat ```read, dan backup project tidak
+    boleh mengarsipkannya. Pengecualian: data/skills/*.md — itu file
+    teks biasa (definisi skill), bukan rahasia."""
+    try:
+        rel = target.resolve().relative_to((LOKA_ROOT / "data").resolve())
+    except ValueError:
+        return False
+    if rel.parts and rel.parts[0] == "skills":
+        return False
+    return True
+
+
 def _check_readable(target):
     if _is_blocked(target):
         raise ValueError("file ini tidak boleh dibaca lewat API (kredensial/biner)")
+    if _is_loka_secret(target):
+        raise ValueError("file data Loka tidak boleh dibaca lewat API file project (rahasia server)")
     if target.suffix and target.suffix.lower() not in TEXT_SUFFIXES:
         raise ValueError(f"file {target.suffix} bukan file teks — tidak bisa dibaca sebagai kode")
     size = target.stat().st_size
@@ -96,6 +116,8 @@ def list_files(project):
             if name.endswith(".bak"):
                 continue
             f = Path(dirpath) / name
+            if _is_loka_secret(f):
+                continue
             try:
                 size = f.stat().st_size
             except OSError:
@@ -130,6 +152,8 @@ def write_file(project, rel, content):
     target = resolve_in_root(root, rel)
     if _is_blocked(target):
         raise ValueError("file ini tidak boleh ditulis lewat API (kredensial/biner)")
+    if _is_loka_secret(target):
+        raise ValueError("file data Loka tidak boleh ditulis lewat API file project (rahasia server)")
     data = (content or "").encode("utf-8")
     if len(data) > MAX_FILE_BYTES:
         raise ValueError(f"konten terlalu besar ({len(data)} byte, maks {MAX_FILE_BYTES})")
@@ -162,6 +186,8 @@ def _walk_backup(root, exclude_dir_names=frozenset()):
             f = Path(dirpath) / name
             if _is_blocked(f):
                 continue
+            if _is_loka_secret(f):
+                continue
             try:
                 size = f.stat().st_size
             except OSError:
@@ -193,10 +219,11 @@ def _write_backup_zip(out, root, exclude_dir_names=frozenset()):
 
 def create_project_backup(project, filename_prefix=None):
     """Arsipkan seluruh file project jadi satu .zip di data/backups/
-    (nama: <id-project>-<YYYYMMDD-HHMMSS>.zip, atau <prefix>-<stamp>.zip
-    bila filename_prefix diisi — dipakai untuk backup pengaman sebelum
-    restore). Kredensial (.env/.pem/.key) TIDAK ikut diarsip — backup
-    ini untuk file kerja, bukan rahasia. Kembalikan {filename,
+    (nama: <id-project>-<YYYYMMDD-HHMMSS>-<token-acak>.zip, atau
+    <prefix>-<stamp>-<token>.zip bila filename_prefix diisi — dipakai
+    untuk backup pengaman sebelum restore). Kredensial (.env/.pem/.key)
+    dan rahasia server Loka (data/*.json dkk.) TIDAK ikut diarsip —
+    backup ini untuk file kerja, bukan rahasia. Kembalikan {filename,
     size_bytes, files, url}."""
     import datetime
     import re
@@ -206,9 +233,13 @@ def create_project_backup(project, filename_prefix=None):
         raise ValueError("folder project tidak ditemukan di disk")
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", (project.get("id") or "project")).strip("-") or "project"
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    # Token acak di nama file: /backups/ diunduh lewat tautan biasa
+    # (tanpa header auth), jadi nama yang bisa ditebak dari jam saja
+    # tidak cukup — token 48 bit membuat URL tidak bisa ditebak.
+    token = secrets.token_hex(6)
     out_dir = LOKA_ROOT / "data" / "backups"
     out_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{filename_prefix}-{stamp}.zip" if filename_prefix else f"{slug}-{stamp}.zip"
+    filename = f"{filename_prefix}-{stamp}-{token}.zip" if filename_prefix else f"{slug}-{stamp}-{token}.zip"
     out = out_dir / filename
     count = _write_backup_zip(out, root)
     return {"filename": filename, "size_bytes": out.stat().st_size, "files": count, "url": f"/backups/{filename}"}
@@ -247,6 +278,10 @@ def restore_project_backup(project, zip_bytes):
             raise ValueError(f"entri symlink tidak diizinkan: {name}")
         if name.endswith(".bak") or _is_blocked(Path(name)):
             continue
+        # Zip hasil tangan tidak boleh menimpa rahasia server Loka
+        # (data/providers.json dkk.) lewat restore project.
+        if _is_loka_secret((root.resolve() / name).resolve()):
+            continue
         entries.append(info)
     if not entries:
         raise ValueError("zip tidak berisi file project yang bisa dipulihkan")
@@ -272,7 +307,7 @@ def restore_project_backup(project, zip_bytes):
 def create_data_backup(filename_prefix="loka-data"):
     """Arsipkan seluruh folder data/ Loka (sesi chat, plugin, provider,
     project, workflow, memori, pemakaian, bukti, skill) jadi satu .zip
-    di data/backups/ (nama: <prefix>-<YYYYMMDD-HHMMSS>.zip).
+    di data/backups/ (nama: <prefix>-<YYYYMMDD-HHMMSS>-<token-acak>.zip).
     Folder backups/ sendiri TIDAK ikut (supaya zip tidak mengarsip
     dirinya sendiri). PERINGATAN: zip ini BERISI RAHASIA — API key
     provider di providers.json dan token Telegram di workflow/config.json
@@ -282,9 +317,11 @@ def create_data_backup(filename_prefix="loka-data"):
 
     root = LOKA_ROOT / "data"
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    # Token acak di nama file (alasan sama seperti backup project).
+    token = secrets.token_hex(6)
     out_dir = root / "backups"
     out_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{filename_prefix}-{stamp}.zip"
+    filename = f"{filename_prefix}-{stamp}-{token}.zip"
     out = out_dir / filename
     count = _write_backup_zip(out, root, exclude_dir_names={"backups"})
     return {

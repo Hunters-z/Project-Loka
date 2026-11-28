@@ -10,10 +10,15 @@
 #   ---
 #   name: workflow-digest
 #   description: ...
+#   creator: Loka Muse
+#   source: https://github.com/...
 #   ---
 #   ...isi instruksi...
-# Kalau tanpa frontmatter, nama = nama file, deskripsi = baris pertama
-# yang bukan judul. UI /api/skills menampilkan nama + deskripsi saja
+# creator = pembuat skill (ditampilkan di UI untuk menghormati pembuatnya;
+# bawaan Loka bila field tidak ada), source = URL repo sumber (kosong
+# untuk skill bawaan Loka). Kalau tanpa frontmatter, nama = nama file,
+# deskripsi = baris pertama yang bukan judul. UI /api/skills menampilkan
+# nama + deskripsi + kreator (+ tautan sumber bila ada)
 # (progressive disclosure: isi lengkap dibaca saat skill dipakai).
 from pathlib import Path
 
@@ -33,6 +38,8 @@ def _load_file_skills():
             continue
         name = f.stem
         desc = ""
+        creator = "Loka Muse"
+        source = ""
         body = text
         if text.startswith("---"):
             head, sep, rest = text[3:].partition("---")
@@ -44,13 +51,18 @@ def _load_file_skills():
                         name = line.split(":", 1)[1].strip()
                     elif low.startswith("description:"):
                         desc = line.split(":", 1)[1].strip()
+                    elif low.startswith("creator:"):
+                        creator = line.split(":", 1)[1].strip() or "Loka Muse"
+                    elif low.startswith("source:"):
+                        source = line.split(":", 1)[1].strip()
         if not desc:
             for line in body.splitlines():
                 line = line.strip()
                 if line and not line.startswith("#"):
                     desc = line[:140]
                     break
-        out.append({"name": name, "description": desc, "file": f.name})
+        out.append({"name": name, "description": desc, "file": f.name,
+                    "creator": creator, "source": source})
     return out
 
 

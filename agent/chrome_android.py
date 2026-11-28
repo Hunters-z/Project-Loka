@@ -54,13 +54,43 @@ SOCKET_NAME = "chrome_devtools_remote"
 
 # ---------------------------------------------------------------- config
 
+def _coerce_config(cfg):
+    """Normalisasi + validasi config: kunci tak dikenal dibuang, tipe
+    dipaksa, port dibatasi rentangnya. Config hasil edit tangan yang
+    berisi string aneh tidak boleh melempar ValueError tak tertangkap
+    atau mengarahkan adb/CDP ke target sembarangan."""
+    import re as _re
+    out = dict(DEFAULT_CONFIG)
+    for k, v in (cfg or {}).items():
+        if k not in DEFAULT_CONFIG:
+            continue
+        if k == "enabled":
+            out[k] = bool(v)
+        elif k in ("adb_port", "last_port", "cdp_port", "cdp_timeout"):
+            try:
+                out[k] = int(v)
+            except Exception:
+                continue
+        elif k in ("adb_host", "chrome_package", "launch_url"):
+            out[k] = str(v)[:200]
+    if not _re.fullmatch(r"[A-Za-z0-9_.\-]+", out["adb_host"] or ""):
+        out["adb_host"] = "127.0.0.1"
+    if not 1 <= out["cdp_port"] <= 65535:
+        out["cdp_port"] = 9222
+    if not 0 <= out["adb_port"] <= 65535:
+        out["adb_port"] = 0
+    if not 0 <= out["last_port"] <= 65535:
+        out["last_port"] = 0
+    if not 1 <= out["cdp_timeout"] <= 60:
+        out["cdp_timeout"] = 5
+    return out
+
+
 def load_config():
     try:
         data = json.loads(CONFIG_FILE.read_text())
         if isinstance(data, dict):
-            cfg = dict(DEFAULT_CONFIG)
-            cfg.update(data)
-            return cfg
+            return _coerce_config(data)
     except Exception:
         pass
     return dict(DEFAULT_CONFIG)
@@ -140,8 +170,11 @@ def connect(port=None, cfg=None):
         return {"ok": False, "error": "adb tidak ditemukan — di Termux: pkg install android-tools"}
     text = (out + " " + err).lower()
     if "connected to" in text or "already connected" in text:
-        cfg["adb_port"] = int(port)
-        cfg["last_port"] = int(port)
+        try:
+            cfg["adb_port"] = int(port)
+            cfg["last_port"] = int(port)
+        except Exception:
+            pass
         save_config(cfg)
         return {"ok": True, "device": "%s:%s" % (cfg["adb_host"], port)}
     return {"ok": False, "error": "adb connect gagal: %s" % (out or err or "tidak ada respons")}
@@ -151,6 +184,8 @@ def pair(port, code):
     """Pairing sekali saja: `adb pair 127.0.0.1:<port> <kode>`."""
     if not port or not code:
         return {"ok": False, "error": "pair butuh port dan kode pairing"}
+    if not str(port).isdigit() or not str(code).isdigit():
+        return {"ok": False, "error": "port dan kode pairing harus angka"}
     rc, out, err = _run_adb(
         ["pair", "127.0.0.1:%s" % port, str(code)], timeout=30)
     if rc is None:
@@ -171,7 +206,13 @@ def forward_active(cfg=None):
     if rc is None or rc != 0:
         return False
     want = _forward_spec(cfg)
-    return any(want in line and SOCKET_NAME in line for line in out.splitlines())
+    # Cocokkan per FIELD (bukan substring): "tcp:922" tidak boleh cocok
+    # dengan "tcp:9222". Format baris: <serial> <local> <remote>.
+    for line in out.splitlines():
+        fields = line.split()
+        if want in fields and any(SOCKET_NAME in f for f in fields):
+            return True
+    return False
 
 
 def forward(cfg=None):
@@ -206,9 +247,24 @@ def chrome_socket_present():
     return rc == 0 and bool(out)
 
 
+def _valid_launch_url(url):
+    """URL peluncuran Chrome harus http/https biasa — skema intent://,
+    file://, content://, dsb. bisa meluncurkan komponen aplikasi lain
+    lewat parsing intent Android."""
+    try:
+        import urllib.parse as _up
+        p = _up.urlparse(str(url or ""))
+        return p.scheme in ("http", "https") and bool(p.netloc)
+    except Exception:
+        return False
+
+
 def launch_chrome(url=None, cfg=None):
     cfg = cfg or load_config()
     url = url or cfg["launch_url"]
+    if not _valid_launch_url(url):
+        return {"ok": False, "error": (
+            "URL peluncuran tidak valid (harus http/https): %s" % str(url)[:100])}
     rc, out, err = _run_adb([
         "shell", "am", "start", "-n", CHROME_MAIN,
         "-a", "android.intent.action.VIEW", "-d", url], timeout=15)
@@ -228,7 +284,9 @@ def launch_chrome(url=None, cfg=None):
 def cdp_get(path, cfg=None, timeout=None):
     """GET http://127.0.0.1:<cdp_port><path>. Kembalikan (data, error)."""
     cfg = cfg or load_config()
-    url = "http://127.0.0.1:%s%s" % (cfg["cdp_port"], path)
+    if not str(path or "").startswith("/"):
+        return None, "path CDP harus diawali /"
+    url = "http://127.0.0.1:%d%s" % (int(cfg["cdp_port"]), path)
     try:
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout or cfg["cdp_timeout"]) as r:

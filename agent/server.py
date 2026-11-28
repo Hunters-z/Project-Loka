@@ -34,6 +34,9 @@ DATA_DIR = Path(__file__).parent.parent / "data"
 DATA_DIR.mkdir(exist_ok=True)
 PROVIDERS_FILE = DATA_DIR / "providers.json"
 MESSAGES_FILE = DATA_DIR / "messages.json"
+# Kunci tulis messages.json: baca-ubah-tulis harus atomik supaya dua
+# chat yang berjalan bersamaan tidak saling menimpa riwayat.
+MESSAGES_LOCK = threading.Lock()
 
 DEFAULT_PROVIDERS = {
     "providers": [],
@@ -121,13 +124,14 @@ def _wf_append_workflow_chat(workflow_name, digest_text):
     # sama seperti /api/chat); UI memetakannya ke role "agent" saat tampil.
     try:
         import workflow_runner
-        db = json.loads(MESSAGES_FILE.read_text()) if MESSAGES_FILE.exists() else {}
-        msgs = db.get("workflow", [])
-        msgs.append({"role": "assistant", "content": digest_text,
-                     "workflow": workflow_name,
-                     "time": workflow_runner.now_wib().strftime("%d %b %H:%M")})
-        db["workflow"] = msgs[-20:]  # simpan 20 digest terakhir
-        MESSAGES_FILE.write_text(json.dumps(db, indent=2, ensure_ascii=False), encoding="utf-8")
+        with MESSAGES_LOCK:
+            db = json.loads(MESSAGES_FILE.read_text()) if MESSAGES_FILE.exists() else {}
+            msgs = db.get("workflow", [])
+            msgs.append({"role": "assistant", "content": digest_text,
+                         "workflow": workflow_name,
+                         "time": workflow_runner.now_wib().strftime("%d %b %H:%M")})
+            db["workflow"] = msgs[-20:]  # simpan 20 digest terakhir
+            MESSAGES_FILE.write_text(json.dumps(db, indent=2, ensure_ascii=False), encoding="utf-8")
         return True
     except Exception as e:
         print(f"Workflow chat error: {e}")
@@ -203,15 +207,88 @@ def _wf_scheduler_loop():
         time.sleep(20)
 
 
+def _validate_provider_endpoint(endpoint):
+    """Endpoint /api/test-provider harus http(s). Loopback + RFC1918
+    diizinkan (router lokal seperti 9router-nano di 127.0.0.1:20128
+    memang harus boleh); link-local/metadata (169.254/16), multicast,
+    unspecified, reserved, dan CGNAT diblokir — walau pemanggil sudah
+    terotentikasi, endpoint tidak boleh jadi pintu SSRF."""
+    import ipaddress
+    import socket
+    p = urllib.parse.urlparse(endpoint)
+    if p.scheme not in ("http", "https"):
+        raise ValueError(f"skema endpoint tidak diizinkan: {p.scheme or '-'}")
+    host = (p.hostname or "").lower().rstrip(".")
+    if not host:
+        raise ValueError("endpoint tidak punya hostname")
+    if host == "localhost" or host.endswith(
+            (".localhost", ".local", ".internal", ".lan", ".home", ".corp")):
+        raise ValueError(f"hostname endpoint tidak diizinkan: {host}")
+    blocked = [ipaddress.ip_network(n) for n in (
+        "0.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "192.0.0.0/24",
+        "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4",
+        "240.0.0.0/4", "::/128", "fc00::/7", "fe80::/10", "ff00::/8",
+        "::ffff:0:0/96", "64:ff9b::/96")]
+
+    def _bad(ip):
+        if any(ip in net for net in blocked):
+            return True
+        v4 = getattr(ip, "ipv4_mapped", None)
+        if v4 is None:
+            v4 = getattr(ip, "sixtofour", None)
+        if v4 is None:
+            v4 = getattr(ip, "teredo", None)
+        return v4 is not None and any(v4 in net for net in blocked)
+
+    try:
+        ip = ipaddress.ip_address(host)
+        if _bad(ip):
+            raise ValueError(f"IP endpoint tidak diizinkan: {host}")
+        return
+    except ValueError as e:
+        if "tidak diizinkan" in str(e):
+            raise
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except Exception:
+        raise ValueError(f"endpoint tidak bisa di-resolve: {host}")
+    for *_, sockaddr in infos:
+        try:
+            ip = ipaddress.ip_address(sockaddr[0])
+        except ValueError:
+            continue
+        if _bad(ip):
+            raise ValueError(f"endpoint resolve ke IP tidak diizinkan: {host} -> {ip}")
+
+
 class GatewayHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
+
+    def _cors_origin(self):
+        """Origin yang boleh membaca respons API: hanya loopback
+        (127.0.0.1 / localhost / ::1 — UI Loka disajikan dari server yang
+        sama). Situs lain tidak mendapat Access-Control-Allow-Origin,
+        jadi fetch cross-origin tidak bisa membaca respons API walau
+        server berjalan tanpa LOKA_API_KEY."""
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return None
+        try:
+            host = (urllib.parse.urlparse(origin).hostname or "").lower().rstrip(".")
+        except Exception:
+            return None
+        if host in ("127.0.0.1", "localhost", "::1"):
+            return origin
+        return None
 
     def _send_json(self, data, status=200):
         body = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self._cors_origin()
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
         self.end_headers()
         self.wfile.write(body)
 
@@ -232,9 +309,11 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         self.send_response(200)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Loka-Key, Authorization")
+        origin = self._cors_origin()
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Loka-Key, Authorization")
         self.end_headers()
 
     def do_GET(self):
@@ -530,7 +609,16 @@ class GatewayHandler(BaseHTTPRequestHandler):
         # Parse path
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = 0
+        # Tolak body raksasa SEBELUM dibaca — restore zip maks 50 MB,
+        # jadi 55 MB sudah longgar; tanpa ini satu POST besar bisa
+        # menghabiskan memori/benang server.
+        if length > 55_000_000:
+            self._json({"error": "body terlalu besar (maks 55 MB)"}, 413)
+            return
         raw = self.rfile.read(length) if length > 0 else b""
         if path == "/api/backup/restore" or (path.startswith("/api/projects/") and path.endswith("/restore")):
             # Restore menerima file .zip mentah sebagai body (bukan JSON).
@@ -596,6 +684,12 @@ class GatewayHandler(BaseHTTPRequestHandler):
             
             if not api_key:
                 self._json({"success": False, "error": "API Key kosong. Masukkan API Key yang valid."})
+                return
+
+            try:
+                _validate_provider_endpoint(endpoint)
+            except ValueError as e:
+                self._json({"success": False, "error": str(e)})
                 return
 
             try:
@@ -681,19 +775,24 @@ class GatewayHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-            # Load persistent messages
-            db = json.loads(MESSAGES_FILE.read_text()) if MESSAGES_FILE.exists() else {}
-            if chat_id not in db:
-                db[chat_id] = []
+            # Load persistent messages — baca + tambah pesan user + tulis
+            # dilakukan atomik (kunci) supaya dua chat bersamaan tidak
+            # saling menimpa riwayat di messages.json. Riwayat di memori
+            # (db) dipakai untuk membangun history ke provider.
+            with MESSAGES_LOCK:
+                db = json.loads(MESSAGES_FILE.read_text()) if MESSAGES_FILE.exists() else {}
+                if chat_id not in db:
+                    db[chat_id] = []
 
-            if action == "regenerate" and db[chat_id]:
-                # Remove last assistant reply and regenerate
-                if db[chat_id][-1]["role"] == "assistant":
-                    db[chat_id].pop()
-            
-            user_msg = {"role": "user", "content": msg}
-            if action != "regenerate":
-                db[chat_id].append(user_msg)
+                if action == "regenerate" and db[chat_id]:
+                    # Remove last assistant reply and regenerate
+                    if db[chat_id][-1]["role"] == "assistant":
+                        db[chat_id].pop()
+
+                user_msg = {"role": "user", "content": msg}
+                if action != "regenerate":
+                    db[chat_id].append(user_msg)
+                MESSAGES_FILE.write_text(json.dumps(db, indent=2))
 
             # Load providers and select active one with auto-failover
             from providers_api import read_providers
@@ -1147,10 +1246,18 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     pass
 
             asst_msg = {"role": "assistant", "content": reply, "think": think_content}
-            db[chat_id].append(asst_msg)
-            # Batasi riwayat per sesi supaya messages.json tidak tumbuh tanpa batas.
-            db[chat_id] = db[chat_id][-100:]
-            MESSAGES_FILE.write_text(json.dumps(db, indent=2))
+            # Tulis balasan atomik: baca ulang file di dalam kunci
+            # (riwayat bisa berubah karena chat lain yang berjalan
+            # bersamaan), tambah balasan, pangkas ke 100, tulis.
+            with MESSAGES_LOCK:
+                _db_now = json.loads(MESSAGES_FILE.read_text()) if MESSAGES_FILE.exists() else {}
+                if chat_id not in _db_now:
+                    _db_now[chat_id] = []
+                _db_now[chat_id].append(asst_msg)
+                # Batasi riwayat per sesi supaya messages.json tidak tumbuh tanpa batas.
+                _db_now[chat_id] = _db_now[chat_id][-100:]
+                MESSAGES_FILE.write_text(json.dumps(_db_now, indent=2))
+                history_out = _db_now[chat_id]
 
             self._send_json({
                 "reply": reply,
@@ -1164,7 +1271,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 "browser_steps": _browser_steps,
                 "fetch_steps": _fetch_steps,
                 "shots": _browser_shots,
-                "history": db[chat_id]
+                "history": history_out
             })
         elif path == "/api/providers/add":
             from providers_api import add_provider
@@ -1454,6 +1561,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
                             pass
                     else:
                         cfg[_k] = str(body[_k])[:200]
+            # Normalisasi + batasi rentang (config edit tangan yang aneh
+            # tidak boleh mengarahkan adb/CDP sembarangan).
+            cfg = chrome_android._coerce_config(cfg)
             chrome_android.save_config(cfg)
             self._json(cfg)
         elif path == "/api/update/config":

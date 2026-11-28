@@ -21,11 +21,11 @@ SEED_PROJECTS = [
         "created_at": "2026-11-27 09:41",
     },
     {
-        "id": "portfolio-loka-muse",
+        "id": "portfolio-loka",
         "name": "Portfolio Loka Muse",
         "description": "Situs portofolio yang menampilkan project Loka Muse: fitur, arsitektur, perbandingan dengan harness lain, dan cara install di Termux.",
         "tech": "HTML5, CSS, JavaScript",
-        "folder": "~/loka-muse/projects/portfolio-loka-muse",
+        "folder": "~/loka-muse/projects/portfolio-loka",
         "created_at": "2026-11-27 09:41",
     },
 ]
@@ -45,11 +45,26 @@ def read_projects():
     try:
         if not PROJECTS_FILE.exists():
             data = {"projects": [dict(p) for p in SEED_PROJECTS],
-                    "active_id": "portfolio-loka-muse"}
+                    "active_id": "portfolio-loka"}
             save_projects(data)
             return data
         data = json.loads(PROJECTS_FILE.read_text(encoding="utf-8"))
         if isinstance(data, dict) and isinstance(data.get("projects"), list):
+            # Migrasi sekali (2026-11-28): id portfolio lama
+            # "portfolio-loka-muse" -> "portfolio-loka" (rename folder).
+            # Instalasi lama yang sudah punya projects.json ikut pindah
+            # otomatis saat pertama dibaca; simpan hanya bila berubah.
+            changed = False
+            for p in data["projects"]:
+                if p.get("id") == "portfolio-loka-muse":
+                    p["id"] = "portfolio-loka"
+                    p["folder"] = "~/loka-muse/projects/portfolio-loka"
+                    changed = True
+            if data.get("active_id") == "portfolio-loka-muse":
+                data["active_id"] = "portfolio-loka"
+                changed = True
+            if changed:
+                save_projects(data)
             return data
         if isinstance(data, list):
             return {"projects": data, "active_id": data[0]["id"] if data else None}

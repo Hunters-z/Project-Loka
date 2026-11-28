@@ -611,7 +611,7 @@
               <div class="flex items-center justify-center my-2">
                 <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs shadow-2xs max-w-xl">
                   <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0"></i>
-                  <span x-html="msg.content"></span>
+                  <span x-text="msg.content"></span>
                 </div>
               </div>
             </template>
@@ -752,7 +752,7 @@
                       <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">Screenshot Browser</p>
                       <div class="flex flex-wrap gap-2">
                         <template x-for="shot in msg.browserShots" :key="shot.file">
-                          <a :href="shot.url" target="_blank" class="block w-40 rounded-xl overflow-hidden border border-slate-200 hover:border-blue-400 transition-colors">
+                          <a :href="shot.url" target="_blank" rel="noopener" class="block w-40 rounded-xl overflow-hidden border border-slate-200 hover:border-blue-400 transition-colors">
                             <img :src="shot.url" :alt="shot.file" class="w-full h-auto block" />
                           </a>
                         </template>
@@ -1644,6 +1644,7 @@
                 <input type="checkbox" x-model="skill.enabled" @change="addLog('SKILL', skill.name + (skill.enabled ? ' diaktifkan' : ' dinonaktifkan'))" class="w-4 h-4 accent-blue-600 rounded cursor-pointer shrink-0">
               </div>
               <p class="text-[11px] text-slate-600 leading-relaxed" x-text="skill.description"></p>
+              <p class="text-[10px] text-slate-400 leading-relaxed"><span x-text="skill.creator ? 'Dibuat oleh ' + skill.creator : ''"></span><a x-show="skill.source" :href="skill.source" target="_blank" rel="noopener" class="text-blue-500 hover:underline" x-text="' · sumber'"></a></p>
               <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-[10px] font-mono text-slate-400">
                 <span x-text="skill.category"></span>
                 <span x-text="skill.params"></span>
@@ -1987,7 +1988,7 @@
           <button @click="checkUpdate(true)" :disabled="updateChecking" class="w-full py-2 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white text-xs font-bold transition-colors flex items-center justify-center gap-2">
             <span x-text="updateChecking ? 'Mengecek…' : 'Cek Update'"></span>
           </button>
-          <p x-show="updateAvailable" class="text-[11px] text-amber-800 leading-relaxed">Update tersedia: <b x-text="'v' + updateLatest"></b>. Unduh paket baru dari GitHub, ganti file Loka, lalu restart server. <a x-show="updateRepo" :href="'https://github.com/' + updateRepo + '/releases'" target="_blank" class="font-bold underline">Lihat rilis di GitHub</a></p>
+          <p x-show="updateAvailable" class="text-[11px] text-amber-800 leading-relaxed">Update tersedia: <b x-text="'v' + updateLatest"></b>. Unduh paket baru dari GitHub, ganti file Loka, lalu restart server. <a x-show="updateRepo" :href="'https://github.com/' + updateRepo + '/releases'" target="_blank" rel="noopener" class="font-bold underline">Lihat rilis di GitHub</a></p>
           <p x-show="!updateAvailable && updateCheckedAt && !updateError" class="text-[11px] text-slate-500 leading-relaxed">Sudah versi terbaru<span x-show="updateCheckedAt"> (dicek <span x-text="updateCheckedAt"></span>)</span>.</p>
           <p x-show="updateError" class="text-[11px] text-red-600 leading-relaxed" x-text="'Tidak bisa mengecek update: ' + updateError"></p>
           <p x-show="!updateRepo" class="text-[11px] text-slate-500 leading-relaxed">Repo belum diisi — badge update tidak tampil sampai repo GitHub diisi.</p>
@@ -2445,7 +2446,9 @@
                     icon: s.icon || 'zap',
                     params: s.params || 'prompt',
                     enabled: s.enabled !== undefined ? s.enabled : true,
-                    description: s.description || 'Core Loka skill.'
+                    description: s.description || 'Core Loka skill.',
+                    creator: s.creator || 'Loka Muse',
+                    source: s.source || ''
                   };
                 });
                 // Skill backend yang sudah tidak ada (mis. browser setelah
@@ -3822,6 +3825,8 @@
               // persona-agent + coding) — bukan tebakan matchedSkill
               // (dulu selalu jatuh ke skill pertama yang aktif).
               const actualSkills = (chatData.skills && chatData.skills.length) ? chatData.skills : null;
+              // displaySkill buatan dari nama skill server (tanpa kreator —
+              // kreator hanya tampil di Skill Library, bukan di chat).
               const displaySkill = actualSkills ? { name: actualSkills.join(' + '), slug: actualSkills[0] } : matchedSkill;
               this.completeAgentExecution(finalPrompt, attachmentsCopy, displaySkill, usedProvider, realUsed, proposedPayload, 'Balasan Model', apiResponse, allProjectFiles, browserData, durationText);
             } else {
@@ -4240,7 +4245,11 @@ def verified_agent_output():
               workflowNodes: this.workflowNodes,
               workflowConnections: this.workflowConnections,
               memories: this.memories,
-              providers: this.providers,
+              // API key provider TIDAK disimpan di localStorage — kunci
+              // dimuat ulang dari server (/api/providers) tiap kali UI
+              // dibuka, jadi ekstensi/skrip lain di browser tidak bisa
+              // mengambilnya dari simpanan lokal.
+              providers: (this.providers || []).map(p => ({ ...p, apiKey: '' })),
               activeProviderId: this.activeProviderId,
               logs: this.logs,
               totalExecutions: this.totalExecutions,
@@ -4257,11 +4266,26 @@ def verified_agent_output():
             const raw = localStorage.getItem('loka_gateway_state_v1');
             if (!raw) return;
             const s = JSON.parse(raw);
-            
-            for (const k of Object.keys(s)) {
-              if (this[k] !== undefined && typeof s[k] !== 'undefined') {
+
+            // Hanya kunci yang dikenal yang dimuat — simpanan lokal yang
+            // sudah dirusak/ditambah kunci asing tidak boleh menimpa
+            // state aplikasi (mis. menyisipkan properti baru).
+            const ALLOWED_STATE_KEYS = [
+              'userName', 'sessions', 'activeSessionId', 'agents', 'skills',
+              'workflows', 'workflowNodes', 'workflowConnections', 'memories',
+              'providers', 'activeProviderId', 'logs', 'totalExecutions',
+              'failoverCount', 'verificationPolicy', 'sessionWhitelistedTools',
+              'agentConfig'
+            ];
+            for (const k of ALLOWED_STATE_KEYS) {
+              if (typeof s[k] !== 'undefined' && this[k] !== undefined) {
                 this[k] = s[k];
               }
+            }
+            // Bersihkan API key provider dari simpanan lama (sebelum
+            // perbaikan ini kunci ikut tersimpan di localStorage).
+            if (Array.isArray(this.providers)) {
+              this.providers = this.providers.map(p => ({ ...p, apiKey: '' }));
             }
 
             // Migrasi ke satu agent bawaan (Loka Agent): simpanan lama
@@ -4308,7 +4332,7 @@ def verified_agent_output():
         },
 
         escapeHtml(s) {
-          return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         },
 
         formatTokens(num) {
