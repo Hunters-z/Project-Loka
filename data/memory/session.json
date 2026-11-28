@@ -1,1 +1,17 @@
-{"facts": []}
+{
+  "welcome_back": false,
+  "total_chats": 0,
+  "provider_count": 0,
+  "last_login": null,
+  "user_profile": {
+    "name": "Paduka",
+    "lang": "id",
+    "preferences": []
+  },
+  "facts": [],
+  "skills_used": [],
+  "workflow_count": 2,
+  "recent_models": [
+    "gemini-3.5-flash-lite"
+  ]
+}

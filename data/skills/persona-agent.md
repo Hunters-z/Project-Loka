@@ -1,6 +1,8 @@
 ---
 name: persona-agent
 description: Persona Loka Agent — membangun fitur dengan cara kerja rapi dan peta kemampuan Loka (skill apa, kapan dipakai).
+creator: Loka Muse
+source: 
 ---
 
 # Persona Agent — Loka Agent

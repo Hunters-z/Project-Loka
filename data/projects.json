@@ -1,1 +1,21 @@
-{"active_id":"portfolio-loka-muse","projects":[{"created_at":"2026-11-27 09:41","description":"Agen AI ringan yang jalan di HP lewat Termux: chat multi-provider, Workflow RSS terjadwal, gateway Telegram, dan router 9router-nano.","folder":"~/loka-muse","id":"loka-muse","name":"Loka Muse","tech":"Python 3 stdlib, Alpine.js, Tailwind"},{"created_at":"2026-11-27 09:41","description":"Situs portofolio yang menampilkan project Loka Muse: fitur, arsitektur, perbandingan dengan harness lain, dan cara install di Termux.","folder":"~/loka-muse/projects/portfolio-loka-muse","id":"portfolio-loka-muse","name":"Portfolio Loka Muse","tech":"HTML5, CSS, JavaScript"}]}
+{
+  "active_id": "portfolio-loka",
+  "projects": [
+    {
+      "created_at": "2026-11-27 09:41",
+      "description": "Agen AI ringan yang jalan di HP lewat Termux: chat multi-provider, Workflow RSS terjadwal, gateway Telegram, dan router 9router-nano.",
+      "folder": "~/loka-muse",
+      "id": "loka-muse",
+      "name": "Loka Muse",
+      "tech": "Python 3 stdlib, Alpine.js, Tailwind"
+    },
+    {
+      "created_at": "2026-11-27 09:41",
+      "description": "Situs portofolio yang menampilkan project Loka Muse: fitur, arsitektur, perbandingan dengan harness lain, dan cara install di Termux.",
+      "folder": "~/loka-muse/projects/portfolio-loka",
+      "id": "portfolio-loka",
+      "name": "Portfolio Loka Muse",
+      "tech": "HTML5, CSS, JavaScript"
+    }
+  ]
+}

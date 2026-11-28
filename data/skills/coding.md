@@ -1,6 +1,8 @@
 ---
 name: coding
 description: Bantu coding di file project — baca file sendiri, jawab soal kode, dan usulkan edit per baris (patch), bukan tulis ulang file.
+creator: Loka Muse
+source: 
 ---
 
 # Coding — bantu kerjakan project coding

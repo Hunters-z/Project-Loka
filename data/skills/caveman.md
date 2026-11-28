@@ -1,6 +1,8 @@
 ---
 name: caveman
 description: Gaya jawab singkat, padat, tanpa basa-basi — jawaban dulu, baru alasan, baru langkah berikut. Dipakai kalau user minta /caveman, "singkat", atau "less tokens".
+creator: Loka Muse
+source: 
 ---
 
 # Caveman

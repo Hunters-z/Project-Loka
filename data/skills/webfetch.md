@@ -1,6 +1,8 @@
 ---
 name: webfetch
 description: Ambil isi halaman web jadi teks (tanpa browser) — buat baca artikel, docs, dan halaman statis.
+creator: Loka Muse
+source: 
 ---
 # Web Fetch
 

@@ -1,6 +1,8 @@
 ---
 name: browser
 description: Buka halaman web di Chrome HP, baca isinya, klik, isi form, dan screenshot — buat tugas yang butuh lihat web beneran.
+creator: Loka Muse
+source: 
 ---
 
 # Browser — lihat web beneran lewat Chrome HP

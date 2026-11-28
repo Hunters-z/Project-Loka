@@ -1,6 +1,8 @@
 ---
 name: workflow-digest
 description: Digest RSS terjadwal (berita AI harian & garapan) — sumber, template, dan cara tambah workflow baru.
+creator: Loka Muse
+source: 
 ---
 
 # Workflow Digest
