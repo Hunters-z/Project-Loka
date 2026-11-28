@@ -6,14 +6,13 @@
 
 Loka Muse adalah agen AI ringan yang jalan di Termux (Android), VPS Linux,
 atau server lokal. Tanpa model lokal bawaan dan tanpa dependensi: Loka
-meneruskan chat ke provider API yang OpenAI-compatible — lewat
-9router-nano, atau langsung ke Groq, OpenRouter, Gemini, DeepSeek, dan
-sejenisnya. Semua pengaturan lewat Web UI di `http://127.0.0.1:8088`.
+meneruskan chat ke provider API yang OpenAI-compatible — langsung ke
+Groq, OpenRouter, Gemini, DeepSeek, dan sejenisnya, atau lewat
+9router-nano (opsional, untuk multi-provider). Semua pengaturan lewat
+Web UI di `http://127.0.0.1:8088`.
 
 > Dibangun dari basis open-source yang sudah diperbaiki dan
 > dikembangkan lebih lanjut.
-> Panduan lengkap (instalasi Termux, provider, workflow, Telegram) ada
-> di [`README-DETAIL.md`](README-DETAIL.md).
 
 ## Daftar isi
 
@@ -31,48 +30,55 @@ sejenisnya. Semua pengaturan lewat Web UI di `http://127.0.0.1:8088`.
 ## Persyaratan
 
 - Python 3 (stdlib saja, tanpa `pip install`)
-- Provider API yang OpenAI-compatible (9router-nano, atau langsung)
+- Provider API yang OpenAI-compatible (langsung, atau lewat 9router-nano)
 - Opsional: Android 11+ dengan Chrome + Debug Nirkabel (plugin Browser),
   bot Telegram (digest workflow)
 
 ## Cara instalasi
 
-### A. Dengan 9router-nano (disarankan kalau pakai router sendiri)
+Ikuti tahapan ini untuk memakai Loka:
 
-9router-nano adalah router ringan yang duduk di antara Loka dan provider.
-Jalankan dulu — dia listen di port 20128.
+### 1. Ambil kodenya
 
-1. Jalankan 9router-nano. Di dashboard-nya, buat Provider **NODE** lalu
-   **CONNECTION** di bawahnya — Node saja tidak bisa di-route; tanpa
-   Connection, chat mengembalikan 502. Catat API key dari dashboard nano.
-2. Buat API key untuk Loka sendiri (sekali saja):
+```bash
+git clone https://github.com/Hunters-z/Project-Loka
+cd Project-Loka
+```
+
+Atau unduh ZIP dari https://github.com/Hunters-z/Project-Loka lalu
+ekstrak.
+
+### 2. Syarat
+
+- Python 3 (stdlib saja, tanpa `pip install`).
+- Provider API yang OpenAI-compatible (langsung, atau lewat
+  9router-nano — lihat bagian tambahan di bawah).
+
+### 3. Buat API key (sekali saja)
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(24))"
 ```
 
-3. Jalankan Loka:
+### 4. Jalankan server
 
 ```bash
-LOKA_API_KEY='key-dari-langkah-1' LOKA_PORT=8088 python3 agent/server.py
+LOKA_API_KEY='key-dari-langkah-3' LOKA_PORT=8088 python3 agent/server.py
 ```
 
-4. Buka `http://127.0.0.1:8088` dan masukkan key yang sama saat diminta. Di
-   pengaturan provider, tambahkan provider yang mengarah ke nano:
+Server hanya listen di `127.0.0.1:8088` — akses dari luar butuh SSH
+tunnel atau reverse proxy sendiri.
 
-   - `base_url`: `http://127.0.0.1:20128/v1`
-   - `model`: sesuai yang diekspos nano (misalnya `<provider>/<model>`)
-   - `api_key`: API key nano dari langkah 1
+> Di Termux (HP Android) maupun VPS/Linux, perintahnya sama; yang
+> beda hanya tempat menjalankannya.
 
-Di Termux (HP Android) nano dan Loka sama-sama jalan di HP; di VPS/Linux
-keduanya jalan di server. Perintahnya sama. Loka hanya listen di
-`127.0.0.1` — akses dari luar butuh SSH tunnel atau reverse proxy sendiri.
+### 5. Buka Web UI
 
-### B. Tanpa 9router (provider langsung)
+Buka `http://127.0.0.1:8088` dan masukkan key yang sama saat diminta.
 
-Lewati router dan hubungi provider langsung. Jalankan Loka persis seperti
-jalur A, langkah 2–3, lalu tambahkan provider di Web UI (atau di
-`data/providers.json`):
+### 6. Tambah provider langsung
+
+Tambah provider di Web UI (atau di `data/providers.json`):
 
 | Provider | `base_url` | Keterangan |
 |---|---|---|
@@ -81,9 +87,32 @@ jalur A, langkah 2–3, lalu tambahkan provider di Web UI (atau di
 | Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | Model `gemini-3.5-flash-lite` teruji jalan |
 | DeepSeek | `https://api.deepseek.com/v1` | API key dari DeepSeek |
 
-Tiap provider butuh `api_key` sendiri. Provider bisa dicampur:
-9router-nano + provider langsung bersamaan. Failover berjalan berurutan
+Tiap provider butuh `api_key` sendiri. Failover berjalan berurutan
 otomatis kalau satu gagal (termasuk 429/kuota).
+
+### Tambahan (opsional): 9router-nano untuk multi-provider
+
+9router-nano adalah router ringan TAMBAHAN (opsional) — berguna kalau
+mau me-route banyak provider lewat satu endpoint. Loka tetap jalan
+tanpa nano (cukup langkah 6 di atas).
+
+Untuk mengunduh, build, dan menjalankan nano, ikuti Quick start di
+repo-nya: https://github.com/Hunters-z/9Router-nano (build butuh
+Go 1.27+ + Bun; nano jalan di :20128; password dashboard awal
+`123456` — wajib diganti).
+
+Setelah nano jalan, yang perlu diatur di sisi Loka hanya ini:
+
+- Di dashboard nano, buat Provider **NODE** lalu **CONNECTION** di
+  bawahnya — Node saja tidak bisa di-route; tanpa Connection, chat
+  mengembalikan 502. Catat API key dari dashboard nano.
+- Di pengaturan provider Loka, tambah provider yang mengarah ke nano:
+
+  - `base_url`: `http://127.0.0.1:20128/v1`
+  - `model`: sesuai yang diekspos nano (misalnya `<provider>/<model>`)
+  - `api_key`: API key nano dari dashboard
+
+Provider bisa dicampur: 9router-nano + provider langsung bersamaan.
 
 ### Plugin agen Browser (opsional)
 
