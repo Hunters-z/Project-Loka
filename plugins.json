@@ -1,0 +1,33 @@
+{
+  "plugins": [
+    {
+      "description": "Loka membuka halaman web lewat Chrome yang sudah ada di HP (ADB + CDP). Tanpa Chromium/Node/Playwright di Termux. Butuh Android 11+ dan Debug Nirkabel sekali di awal.",
+      "files": [
+        {
+          "path": "agent/browser.py",
+          "url": "agent/browser.py"
+        },
+        {
+          "path": "agent/chrome_android.py",
+          "url": "agent/chrome_android.py"
+        }
+      ],
+      "id": "browser",
+      "name": "Browser Agent",
+      "version": "1.0.0"
+    },
+    {
+      "description": "Ambil isi halaman web jadi teks, tanpa browser. Paling ringan dan cepat buat baca artikel, dokumentasi, dan halaman statis. Tidak menjalankan JavaScript dan tidak bisa login — kalau halaman butuh itu, pakai plugin Browser.",
+      "files": [
+        {
+          "path": "agent/webfetch.py",
+          "url": "agent/webfetch.py"
+        }
+      ],
+      "id": "webfetch",
+      "name": "Web Fetch",
+      "version": "1.0.0"
+    }
+  ],
+  "version": 1
+}

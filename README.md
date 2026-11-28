@@ -1,6 +1,6 @@
 # Loka Muse — Agen AI Ringan (Python Stdlib)
 
-**Versi 1.0.0** (28 November 2026) — rilis pertama.
+**Versi 1.1.0** (28 November 2026).
 
 Loka Muse adalah agen AI ringan yang jalan di Termux (Android), VPS Linux,
 atau server lokal. Tanpa model lokal bawaan dan tanpa dependensi: Loka
@@ -126,9 +126,20 @@ Plus `browser` dan `webfetch` kalau pluginnya dipasang.
 
 ### Plugin
 
-- Katalog di `agent/plugins.py`; registry di `data/plugins.json`
+- Katalog bawaan di `agent/plugins.py`; registry di `data/plugins.json`
   (`GET /api/plugins`, `POST /api/plugins/<id>`). Pasang/copot tanpa
   restart server.
+- **Katalog plugin jarak jauh** — menu Plugin membaca `plugins.json`
+  di root repo GitHub (repo yang sama dengan cek update; cache 1 jam,
+  gagal = hanya plugin bawaan). Plugin baru muncul di menu tanpa
+  update aplikasi. Pasang plugin jarak jauh = unduh file-file-nya
+  (hanya `.py` di `agent/` dan `.md` di `data/skills/`, maks 10 file
+  @ 200 KB, isi harus UTF-8) + catat di registry. Skill yang dibawa
+  plugin (`data/skills/<id>.md`) langsung bisa dipakai lewat `/slug`
+  dan muncul di menu skill tanpa restart (daftar skill dibaca ulang
+  dari disk setiap dipanggil; skill dari plugin yang belum terpasang
+  disembunyikan). Kode plugin berjalan dengan hak penuh Loka — pasang
+  hanya dari sumber yang dipercaya.
 - **Browser Agent**: pakai Chrome yang sudah ada di HP lewat ADB +
   CDP (`127.0.0.1:9222`), tanpa Chromium/Node/Playwright. Aksi:
   goto/extract/click/type/shot (maks 3 putaran, 8 aksi/blok, 120
@@ -227,7 +238,8 @@ projects/     # project statis (portfolio)
 - Tidak ada unduh + pasang update otomatis — cek update dari GitHub
   sudah ada (badge di kiri atas + kartu di Pengaturan → Data &
   Backup); kalau ada versi baru, unduh paketnya lalu ganti file dan
-  restart. Katalog plugin jarak jauh belum ada.
+  restart. Katalog plugin jarak jauh sudah ada (menu Plugin membaca
+  `plugins.json` dari repo).
 - Tidak ada "Jadwal Tugas Otomatis" terpisah — penjadwalan yang jalan
   cuma Workflow.
 

@@ -72,7 +72,7 @@ def is_installed(plugin_id):
 
 
 def set_installed(plugin_id, installed):
-    if plugin_id not in PLUGIN_DEFS:
+    if plugin_id not in known_ids():
         return False
     reg = load_registry()
     if installed:
@@ -86,11 +86,57 @@ def set_installed(plugin_id, installed):
     return save_registry(reg)
 
 
+def known_ids():
+    """Semua id plugin yang dikenal: bawaan + yang ada di katalog jarak jauh."""
+    ids = set(PLUGIN_DEFS)
+    try:
+        import plugin_catalog as _cat
+        ids |= {e["id"] for e in _cat.catalog_entries()}
+    except Exception:
+        pass
+    return ids
+
+
+def get_plugin(plugin_id):
+    """Satu entri plugin (gabungan bawaan + katalog) atau None."""
+    for p in list_plugins():
+        if p["id"] == plugin_id:
+            return p
+    return None
+
+
 def list_plugins():
     reg = load_registry()
+    try:
+        import plugin_catalog as _cat
+        _catalog = {e["id"]: e for e in _cat.catalog_entries()}
+    except Exception:
+        _catalog = {}
     out = []
     for pid, info in PLUGIN_DEFS.items():
         entry = dict(info)
+        entry["source"] = "builtin"
+        entry["remote"] = False
+        cat = _catalog.get(pid)
+        if cat:
+            # Katalog boleh memperbarui versi/deskripsi plugin bawaan.
+            if cat.get("version"):
+                entry["version"] = cat["version"]
+            if cat.get("description"):
+                entry["description"] = cat["description"]
+            entry["files"] = cat.get("files", [])
+        entry["installed"] = bool(
+            isinstance(reg.get(pid), dict) and reg.get(pid, {}).get("installed"))
+        entry["installed_at"] = (
+            reg.get(pid, {}).get("installed_at") if isinstance(reg.get(pid), dict)
+            else None)
+        out.append(entry)
+    for pid, cat in _catalog.items():
+        if pid in PLUGIN_DEFS:
+            continue
+        entry = dict(cat)
+        entry["source"] = "catalog"
+        entry["remote"] = True
         entry["installed"] = bool(
             isinstance(reg.get(pid), dict) and reg.get(pid, {}).get("installed"))
         entry["installed_at"] = (

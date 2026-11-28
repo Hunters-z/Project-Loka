@@ -20,7 +20,7 @@ class ReuseServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
 
 PORT = int(os.environ.get("LOKA_PORT", 8088))
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 _START = time.time()  # untuk uptime di /api/status
 
 # Optional API key: set LOKA_API_KEY before starting the server.
@@ -308,22 +308,34 @@ class GatewayHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._json({"error": f"gagal membaca file: {e}"}, 500)
         elif path == "/api/skills":
-            from skills import SKILLS
-            # Plugin belum dipasang -> skill-nya tidak ada: disembunyikan
-            # dari slash menu (pasang dari menu Plugin).
+            from skills import _load_file_skills
+            # Daftar skill dibaca ulang dari disk setiap dipanggil (dulu
+            # dihitung sekali saat server nyala) supaya skill dari plugin
+            # jarak jauh yang baru dipasang langsung muncul tanpa restart.
+            # Skill yang namanya sama dengan id plugin yang belum
+            # dipasang disembunyikan dari slash menu.
             try:
                 import plugins as _plg_sk
-                _blocked = {"browser", "webfetch"} - {
-                    pid for pid in ("browser", "webfetch")
-                    if _plg_sk.is_installed(pid)}
+                _all_sk = _load_file_skills()
+                _pids = {p["id"] for p in _plg_sk.list_plugins()}
+                _blocked = {s["name"] for s in _all_sk
+                            if s["name"] in _pids
+                            and not _plg_sk.is_installed(s["name"])}
             except Exception:
+                _all_sk = _load_file_skills()
                 _blocked = {"browser", "webfetch"}
-            _skills = [s for s in SKILLS if s.get("name") not in _blocked]
+            _skills = [s for s in _all_sk if s.get("name") not in _blocked]
             self._json({"skills": _skills})
         elif path == "/api/plugins":
-            # Daftar plugin yang dikirim bersama Loka + status terpasang.
+            # Daftar plugin: bawaan + katalog jarak jauh (plugins.json di
+            # repo GitHub). Katalog yang gagal dibaca = hanya bawaan.
             import plugins as _plg
-            self._json({"plugins": _plg.list_plugins()})
+            import plugin_catalog as _cat
+            _catinfo = _cat.fetch_catalog()
+            self._json({"plugins": _plg.list_plugins(),
+                        "catalog": {"repo": _catinfo.get("repo", ""),
+                                    "fetched_at": _catinfo.get("fetched_at"),
+                                    "error": _catinfo.get("error")}})
         elif path == "/api/update/check":
             # Cek update: bandingkan VERSION lokal dengan file VERSION
             # di root repo GitHub. Kalau repo belum diisi di Pengaturan,
@@ -1393,20 +1405,34 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._json({"ok": True, "workflow": _wf_workflow_summary(wf)})
         elif path.startswith("/api/plugins/"):
             # Pasang/copot plugin: POST /api/plugins/<id> {"action": "install"|"uninstall"}.
-            # Plugin dikirim di dalam paket Loka; memasang = mengaktifkan
-            # (registry data/plugins.json), tanpa restart server.
+            # Plugin bawaan dikirim di dalam paket Loka; memasang =
+            # mengaktifkan (registry data/plugins.json), tanpa restart
+            # server. Plugin jarak jauh (dari katalog) diunduh dulu
+            # file-file-nya ke project, baru dicatat di registry.
             import plugins as _plg
             _pid = path.split("/")[-1]
             _action = (body.get("action") or "").strip()
-            if _pid not in _plg.PLUGIN_DEFS:
+            _entry = _plg.get_plugin(_pid)
+            if _entry is None:
                 self._json({"error": "plugin tidak dikenal"}, 404)
                 return
             if _action not in ("install", "uninstall"):
                 self._json({"error": "action harus install atau uninstall"}, 400)
                 return
+            if _action == "install" and _entry.get("remote"):
+                import plugin_catalog as _cat
+                try:
+                    _cat.install_remote(_entry)
+                except ValueError as e:
+                    self._json({"error": str(e)}, 502)
+                    return
             _plg.set_installed(_pid, _action == "install")
             _all = _plg.list_plugins()
-            self._json({"ok": True, "plugin": next(p for p in _all if p["id"] == _pid)})
+            _found = [p for p in _all if p["id"] == _pid]
+            if not _found:
+                self._json({"error": "plugin tidak ditemukan setelah dipasang"}, 500)
+                return
+            self._json({"ok": True, "plugin": _found[0]})
         elif path == "/api/browser/config":
             # Simpan konfigurasi Plugin Browser. Hanya kunci yang dikenal
             # yang diterima; sisanya diabaikan.
