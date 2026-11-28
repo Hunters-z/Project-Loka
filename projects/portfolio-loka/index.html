@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Loka Muse — agen AI ringan yang jalan di HP lewat Termux. Chat multi-provider, Workflow RSS terjadwal, dan gateway Telegram, semuanya dalam ~20 MB.">
+  <title>Loka Muse — Agen AI di Saku Kamu</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310b981'/%3E%3Ctext x='16' y='22' font-size='18' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3EL%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+  <a class="skip-link" href="#fitur">Lewati ke fitur</a>
+
+  <!-- ============ NAVIGASI ============ -->
+  <header class="nav" id="top">
+    <div class="container nav__inner">
+      <a class="brand" href="#top" aria-label="Loka Muse — kembali ke atas">
+        <span class="brand__logo" aria-hidden="true">L</span>
+        <span class="brand__name">Loka Muse</span>
+      </a>
+      <button class="nav__toggle" id="navToggle" aria-expanded="false" aria-controls="navLinks" aria-label="Buka menu">
+        <span></span><span></span><span></span>
+      </button>
+      <nav class="nav__links" id="navLinks" aria-label="Navigasi utama">
+        <a href="#fitur">Fitur</a>
+        <a href="#arsitektur">Arsitektur</a>
+        <a href="#banding">Perbandingan</a>
+        <a href="#workflow">Workflow</a>
+        <a href="#install" class="btn btn--small">Cara Install</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============ HERO ============ -->
+    <section class="hero">
+      <div class="container hero__inner">
+        <p class="hero__eyebrow reveal">Agen AI &middot; Termux &middot; Localhost</p>
+        <h1 class="hero__title reveal">Agen AI yang tinggal di <span class="text-accent">HP kamu.</span></h1>
+        <p class="hero__subtitle reveal">
+          Loka Muse adalah harness agen AI yang jalan langsung di HP lewat Termux —
+          chat ke provider AI apa pun, digest berita terjadwal, dan gateway Telegram.
+          Tanpa server cloud, tanpa langganan, dan cuma butuh sekitar 20&nbsp;MB RAM.
+        </p>
+        <div class="hero__cta reveal">
+          <a class="btn btn--primary" href="#install">Mulai Install</a>
+          <a class="btn btn--ghost" href="#fitur">Lihat Fitur</a>
+        </div>
+
+        <dl class="stats reveal" aria-label="Statistik Loka Muse">
+          <div class="stat">
+            <dt>RAM Loka (idle)</dt>
+            <dd><span data-count="21">0</span> MB</dd>
+          </div>
+          <div class="stat">
+            <dt>RAM Router (idle)</dt>
+            <dd><span data-count="43">0</span> MB</dd>
+          </div>
+          <div class="stat">
+            <dt>Dependensi Python</dt>
+            <dd><span data-count="0">0</span></dd>
+          </div>
+          <div class="stat">
+            <dt>Riwayat chat / sesi</dt>
+            <dd><span data-count="10">0</span> pesan</dd>
+          </div>
+        </dl>
+        <p class="hero__note reveal">Angka RAM diukur langsung di mesin tes, bukan klaim brosur.</p>
+      </div>
+    </section>
+
+    <!-- ============ FITUR ============ -->
+    <section class="section" id="fitur">
+      <div class="container">
+        <p class="section__eyebrow reveal">Kenapa Loka Muse</p>
+        <h2 class="section__title reveal">Kecil, tapi kerjaannya lengkap.</h2>
+        <p class="section__lead reveal">Semua yang biasanya butuh server dan langganan, diringkas jadi satu project yang muat di HP.</p>
+
+        <div class="grid grid--3">
+          <article class="card reveal">
+            <h3 class="card__title">Multi-provider + failover</h3>
+            <p class="card__text">Satu chat bisa lewat Groq, OpenRouter, DeepSeek, Gemini, atau router sendiri (9router-nano). Satu provider gagal atau kena 429, otomatis pindah ke berikutnya tanpa putus.</p>
+          </article>
+          <article class="card reveal">
+            <h3 class="card__title">Routing bertingkat</h3>
+            <p class="card__text">Provider punya tier <code>capable</code> / <code>cheap</code> dan prioritas. Jawaban penting pakai model kuat dulu, tugas ringan pakai yang murah — hemat token tanpa mikir.</p>
+          </article>
+          <article class="card reveal">
+            <h3 class="card__title">Workflow terjadwal</h3>
+            <p class="card__text">Digest RSS otomatis: berita AI tiap pagi, garapan (airdrop, KYC, survei) dua kali sehari. Jadwal yang terlewat sampai 60 menit tetap jalan sekali saat server nyala lagi.</p>
+          </article>
+          <article class="card reveal">
+            <h3 class="card__title">Gateway Telegram</h3>
+            <p class="card__text">Chat Loka dari Telegram lewat bot sendiri. Hanya chat yang sudah dipasangkan yang dilayani — chat asing diabaikan. Digest workflow juga mampir ke Telegram.</p>
+          </article>
+          <article class="card reveal">
+            <h3 class="card__title">Memori berkap + skill</h3>
+            <p class="card__text">Memori dibatasi (maks 100 kunci, daftar 50 item) supaya tidak membengkak. Skill ditulis sebagai file <code>SKILL.md</code> biasa — tambah skill tinggal tambah file.</p>
+          </article>
+          <article class="card reveal">
+            <h3 class="card__title">Project picker</h3>
+            <p class="card__text">Pilih project dari tombol di bawah sidebar. Project yang aktif jadi konteks chat — Loka tahu sedang mengerjakan project apa, dan bisa pindah project kapan saja.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ ARSITEKTUR ============ -->
+    <section class="section section--alt" id="arsitektur">
+      <div class="container">
+        <p class="section__eyebrow reveal">Cara kerjanya</p>
+        <h2 class="section__title reveal">Semuanya di localhost HP kamu.</h2>
+        <p class="section__lead reveal">Tidak ada server perantara. Loka dan router bicara lewat <code>127.0.0.1</code>, dan cuma mereka yang bisa saling manggil.</p>
+
+        <ol class="flow reveal" aria-label="Alur arsitektur Loka Muse">
+          <li class="flow__node">
+            <strong>HP kamu</strong>
+            <span>Termux + wake lock</span>
+          </li>
+          <li class="flow__node">
+            <strong>Loka Muse</strong>
+            <span>Python stdlib &middot; :8088</span>
+          </li>
+          <li class="flow__node">
+            <strong>9router-nano</strong>
+            <span>Go &middot; :20128</span>
+          </li>
+          <li class="flow__node">
+            <strong>Provider AI</strong>
+            <span>Groq &middot; Gemini &middot; OpenRouter &middot; DeepSeek</span>
+          </li>
+        </ol>
+
+        <div class="grid grid--2">
+          <article class="card reveal">
+            <h3 class="card__title">Aman dari jaringan luar</h3>
+            <p class="card__text">Loka bind ke <code>127.0.0.1</code> saja — tidak bisa dijangkau dari WiFi. Semua endpoint <code>/api/*</code> dijaga kunci <code>LOKA_API_KEY</code> (hmac, bukan sekadar cocok string). RSS difilter anti-SSRF: alamat privat dan localhost ditolak.</p>
+          </article>
+          <article class="card reveal">
+            <h3 class="card__title">Ledger token</h3>
+            <p class="card__text">Setiap chat dicatat ke <code>data/usage.jsonl</code> — pemakaian token per hari, sepanjang waktu, dan per provider bisa dicek lewat <code>/api/usage</code>. Angka yang tampil di UI adalah angka asli dari provider, bukan karangan.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ PERBANDINGAN ============ -->
+    <section class="section" id="banding">
+      <div class="container">
+        <p class="section__eyebrow reveal">Bukan yang paling besar — yang paling muat</p>
+        <h2 class="section__title reveal">Dibanding harness lain.</h2>
+        <p class="section__lead reveal">Harness populer lain butuh server. Loka Muse butuh HP.</p>
+
+        <div class="table-wrap reveal">
+          <table class="table">
+            <caption class="sr-only">Perbandingan Loka Muse dengan harness agen lain</caption>
+            <thead>
+              <tr>
+                <th scope="col">Harness</th>
+                <th scope="col">RAM minimal</th>
+                <th scope="col">Jalan di Termux</th>
+                <th scope="col">Bahasa</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="table__highlight">
+                <th scope="row">Loka Muse</th>
+                <td>~20 MB</td>
+                <td>Ya, native</td>
+                <td>Python stdlib</td>
+              </tr>
+              <tr>
+                <th scope="row">Hermes Agent</th>
+                <td>~2 GB</td>
+                <td>Ya, paket resmi</td>
+                <td>Python</td>
+              </tr>
+              <tr>
+                <th scope="row">OpenClaw</th>
+                <td>2–4 GB</td>
+                <td>Bisa, berat</td>
+                <td>Node.js</td>
+              </tr>
+              <tr>
+                <th scope="row">Claude Code</th>
+                <td>—</td>
+                <td>Rusak (glibc vs Bionic)</td>
+                <td>Node.js</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="section__note reveal">Loka Muse kira-kira 50–200× lebih ringan dari minimum harness lain, dengan fitur inti yang sama: memori, skill, cron, dan gateway pesan.</p>
+      </div>
+    </section>
+
+    <!-- ============ WORKFLOW ============ -->
+    <section class="section section--alt" id="workflow">
+      <div class="container">
+        <p class="section__eyebrow reveal">Otomatisasi harian</p>
+        <h2 class="section__title reveal">Bangun tidur, digest sudah ada.</h2>
+        <div class="grid grid--2">
+          <article class="card reveal">
+            <h3 class="card__title">Riset berita AI harian — 07:00 WIB</h3>
+            <p class="card__text">Ambil 5 berita AI terbaru dari TechCrunch AI dan MIT Technology Review AI, simpan ke file, kirim digest ke Telegram. Balas nomor 1–5 buat pilih topik video berikutnya.</p>
+            <p class="card__meta">Sumber: RSS TechCrunch AI &middot; MIT Tech Review AI</p>
+          </article>
+          <article class="card reveal">
+            <h3 class="card__title">Digest garapan — 08:00 &amp; 18:00 WIB</h3>
+            <p class="card__text">Pantau Google Alerts untuk airdrop crypto, testnet, promo KYC, dan survei berbayar. Setiap item dinilai dan dilabeli risiko (WASPADA) sebelum masuk digest.</p>
+            <p class="card__meta">Sumber: 2 Google Alerts &middot; skor + label risiko</p>
+          </article>
+        </div>
+        <p class="section__note reveal">Semua workflow diatur dari tab Workflow di Web UI — tanpa edit file JSON. Telegram opsional: tanpa bot, digest tetap tersimpan di file dan sesi chat Workflow.</p>
+      </div>
+    </section>
+
+    <!-- ============ TEKNOLOGI ============ -->
+    <section class="section" id="teknologi">
+      <div class="container">
+        <p class="section__eyebrow reveal">Dibangun dengan apa</p>
+        <h2 class="section__title reveal">Teknologi yang bagus itu yang ringan.</h2>
+        <ul class="chips reveal" aria-label="Teknologi yang dipakai">
+          <li>Python 3 — stdlib saja</li>
+          <li>Go — router 9router-nano</li>
+          <li>Alpine.js — Web UI</li>
+          <li>Tailwind CSS — Web UI</li>
+          <li>HTML5 + CSS + JS — portfolio ini</li>
+          <li>RSS / Atom — workflow</li>
+          <li>Telegram Bot API — gateway</li>
+          <li>ffmpeg — render video tim konten</li>
+        </ul>
+        <p class="section__lead reveal">Tidak ada framework berat, tidak ada build step, tidak ada dependensi yang harus di-install. Clone, jalankan, selesai.</p>
+      </div>
+    </section>
+
+    <!-- ============ INSTALL ============ -->
+    <section class="section section--alt" id="install">
+      <div class="container">
+        <p class="section__eyebrow reveal">Mulai pakai</p>
+        <h2 class="section__title reveal">Dari nol ke chat dalam 8 langkah.</h2>
+        <ol class="steps reveal">
+          <li><strong>Download paket</strong> <span>di HP, lalu extract di Termux.</span></li>
+          <li><strong>Siapkan Termux</strong> <span><code>pkg install python3 curl</code> + <code>termux-wake-lock</code>.</span></li>
+          <li><strong>Jalankan install</strong> <span><code>bash install-termux.sh</code>.</span></li>
+          <li><strong>Jalankan router</strong> <span><code>9router-nano start</code> — dashboard di <code>127.0.0.1:20128</code>.</span></li>
+          <li><strong>Buat Provider Node + Connection + API key</strong> <span>di dashboard router.</span></li>
+          <li><strong>Isi provider Loka</strong> <span>dari form Web UI (atau template <code>providers-nano.json</code>).</span></li>
+          <li><strong>Generate kunci Loka</strong> <span><code>python3 -c "import secrets; print(secrets.token_urlsafe(24))"</code>.</span></li>
+          <li><strong>Jalankan Loka</strong> <span><code>LOKA_API_KEY='...' python3 agent/server.py</code> — buka <code>127.0.0.1:8088</code>.</span></li>
+        </ol>
+        <div class="code-block reveal">
+          <pre><code id="installCmd">cd ~/loka-muse && LOKA_API_KEY='kunci-kamu' LOKA_PORT=8088 python3 agent/server.py</code></pre>
+          <button class="btn btn--small" id="copyBtn" type="button">Salin perintah</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ FOOTER ============ -->
+  <footer class="footer">
+    <div class="container footer__inner">
+      <p><strong>Loka Muse</strong> — project pribadi yang jalan di HP. Dibangun bareng Jarvis, November 2026.</p>
+      <p class="footer__meta">Bukan produk perusahaan. Tidak ada pelacakan, tidak ada iklan, tidak ada server pihak ketiga selain provider AI yang kamu pilih sendiri.</p>
+    </div>
+  </footer>
+
+  <script src="main.js" defer></script>
+</body>
+</html>

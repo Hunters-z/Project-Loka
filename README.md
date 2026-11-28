@@ -2,16 +2,18 @@
 
 **Versi 1.1.0** (28 November 2026).
 
+> English version: [README.en.md](README.en.md)
+
 Loka Muse adalah agen AI ringan yang jalan di Termux (Android), VPS Linux,
 atau server lokal. Tanpa model lokal bawaan dan tanpa dependensi: Loka
 meneruskan chat ke provider API yang OpenAI-compatible — lewat
 9router-nano, atau langsung ke Groq, OpenRouter, Gemini, DeepSeek, dan
 sejenisnya. Semua pengaturan lewat Web UI di `http://127.0.0.1:8088`.
 
-> Salinan Loka Gateway (Hunters-z/android-offline-agent, subdir
-> `loka-gateway`) yang sudah diperbaiki — bukan repo upstream-nya.
+> Dibangun dari basis open-source yang sudah diperbaiki dan
+> dikembangkan lebih lanjut.
 > Panduan lengkap (instalasi Termux, provider, workflow, Telegram) ada
-> di [`README-LOKA-MUSE.md`](README-LOKA-MUSE.md).
+> di [`README-DETAIL.md`](README-DETAIL.md).
 
 ## Daftar isi
 
@@ -35,22 +37,91 @@ sejenisnya. Semua pengaturan lewat Web UI di `http://127.0.0.1:8088`.
 
 ## Cara instalasi
 
-### Termux (HP Android)
+### A. Dengan 9router-nano (disarankan kalau pakai router sendiri)
+
+9router-nano adalah router ringan yang duduk di antara Loka dan provider.
+Jalankan dulu — dia listen di port 20128.
+
+1. Jalankan 9router-nano. Di dashboard-nya, buat Provider **NODE** lalu
+   **CONNECTION** di bawahnya — Node saja tidak bisa di-route; tanpa
+   Connection, chat mengembalikan 502. Catat API key dari dashboard nano.
+2. Buat API key untuk Loka sendiri (sekali saja):
 
 ```bash
-# 1. Buat API key (sekali saja)
 python3 -c "import secrets; print(secrets.token_urlsafe(24))"
-
-# 2. Jalankan (9router-nano harus sudah jalan di :20128 kalau dipakai)
-LOKA_API_KEY='key-dari-langkah-1' LOKA_PORT=8088 python3 agent/server.py
-
-# 3. Buka http://127.0.0.1:8088, masukkan key yang sama saat diminta
 ```
 
-### Linux / VPS
+3. Jalankan Loka:
 
-Sama seperti di atas. Server hanya listen di `127.0.0.1` — akses dari
-luar butuh SSH tunnel atau reverse proxy sendiri.
+```bash
+LOKA_API_KEY='key-dari-langkah-1' LOKA_PORT=8088 python3 agent/server.py
+```
+
+4. Buka `http://127.0.0.1:8088` dan masukkan key yang sama saat diminta. Di
+   pengaturan provider, tambahkan provider yang mengarah ke nano:
+
+   - `base_url`: `http://127.0.0.1:20128/v1`
+   - `model`: sesuai yang diekspos nano (misalnya `<provider>/<model>`)
+   - `api_key`: API key nano dari langkah 1
+
+Di Termux (HP Android) nano dan Loka sama-sama jalan di HP; di VPS/Linux
+keduanya jalan di server. Perintahnya sama. Loka hanya listen di
+`127.0.0.1` — akses dari luar butuh SSH tunnel atau reverse proxy sendiri.
+
+### B. Tanpa 9router (provider langsung)
+
+Lewati router dan hubungi provider langsung. Jalankan Loka persis seperti
+jalur A, langkah 2–3, lalu tambahkan provider di Web UI (atau di
+`data/providers.json`):
+
+| Provider | `base_url` | Keterangan |
+|---|---|---|
+| Groq | `https://api.groq.com/openai/v1` | API key dari Groq |
+| OpenRouter | `https://openrouter.ai/api/v1` | API key dari OpenRouter |
+| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | Model `gemini-3.5-flash-lite` teruji jalan |
+| DeepSeek | `https://api.deepseek.com/v1` | API key dari DeepSeek |
+
+Tiap provider butuh `api_key` sendiri. Provider bisa dicampur:
+9router-nano + provider langsung bersamaan. Failover berjalan berurutan
+otomatis kalau satu gagal (termasuk 429/kuota).
+
+### Plugin agen Browser (opsional)
+
+Plugin Browser Agent membuat Loka bisa membuka halaman web lewat Chrome
+yang sudah ada — via ADB + CDP di HP, atau Chrome lokal dengan remote
+debugging di desktop/VPS. Tanpa Chromium/Node/Playwright.
+
+**Pasang:** Web UI → menu Plugin → cari **Browser Agent** → Install.
+Tidak perlu restart server. Setelah terpasang, skill `browser` muncul
+dan `/browser` bisa dipakai.
+
+**Syarat:**
+
+- **HP (Chrome Android):** Android 11+ dengan debug nirkabel diaktifkan
+  sekali (Pengaturan → Opsi Developer). Pairing sekali, lalu connect
+  dan forward:
+
+```bash
+adb pair 127.0.0.1:<port-pairing> <kode>
+adb connect 127.0.0.1:<port-debug>
+adb forward tcp:9222 localabstract:chrome_devtools_remote
+```
+
+  Port debug berubah setiap kali debug nirkabel di-restart — baca port
+  baru dari menu debug nirkabel. Panduan lengkap 3 langkah:
+  [`CHROME-ANDROID-TEST.md`](CHROME-ANDROID-TEST.md). Cabut forward
+  kalau selesai: `adb forward --remove tcp:9222`.
+
+- **Desktop / VPS:** jalankan Chrome dengan `--remote-debugging-port=9222`;
+  Loka terhubung ke `127.0.0.1:9222` langsung (tanpa ADB).
+
+**Tes:** `curl http://127.0.0.1:9222/json/version` harus mengembalikan JSON
+Chrome; lalu `POST /api/browser/ensure` (header `X-Loka-Key`) harus
+mengembalikan `{"ok": true, "browser": "Chrome/..."}` — atau di Termux,
+`python3 agent/chrome_android.py ensure`.
+
+**Batas:** tolak download, field password, dan URL lokal; maks 3 putaran,
+8 aksi per blok, 120 detik.
 
 ## Konfigurasi
 
@@ -79,15 +150,27 @@ luar butuh SSH tunnel atau reverse proxy sendiri.
 
 Skill dari file `data/skills/*.md`, dibaca progresif. 5 skill bawaan:
 
-| Skill | Pakai | Fungsi |
-|---|---|---|
-| `caveman` | `/caveman` | Jawaban singkat tanpa basa-basi |
-| `ponytail` | `/ponytail` | Perubahan kode sekecil mungkin |
-| `coding` | otomatis / `/coding` | Baca + edit file project |
-| `persona-agent` | `/persona-agent` | Membangun fitur: pahami → baca file → rencana singkat → patch per baris → laporkan + cara tes |
-| `workflow-digest` | otomatis | Cara kerja digest RSS + workflow |
+| Skill | Pakai | Fungsi | Pembuat |
+|---|---|---|---|
+| `caveman` | `/caveman` | Jawaban singkat tanpa basa-basi | Loka Muse |
+| `ponytail` | `/ponytail` | Perubahan kode sekecil mungkin | Loka Muse |
+| `coding` | otomatis / `/coding` | Baca + edit file project | Loka Muse |
+| `persona-agent` | `/persona-agent` | Membangun fitur: pahami → baca file → rencana singkat → patch per baris → laporkan + cara tes | Loka Muse |
+| `workflow-digest` | otomatis | Cara kerja digest RSS + workflow | Loka Muse |
 
-Plus `browser` dan `webfetch` kalau pluginnya dipasang.
+Plus `browser` dan `webfetch` kalau pluginnya dipasang (keduanya buatan Loka Muse).
+
+Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai bentuk penghargaan:
+
+| Skill | Pembuat |
+|---|---|
+| 13 sub-skill superpowers (`brainstorming`, `writing-plans`, `executing-plans`, `test-driven-development`, `systematic-debugging`, `verification-before-completion`, `subagent-driven-development`, `dispatching-parallel-agents`, `finishing-a-development-branch`, `using-git-worktrees`, `writing-skills`, `requesting-code-review`, `receiving-code-review`) | obra — [github.com/obra/superpowers](https://github.com/obra/superpowers) |
+| `security-audit` | Cloudflare — [github.com/cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) |
+| `hallmark` | Nutlope — [github.com/Nutlope/hallmark](https://github.com/Nutlope/hallmark) |
+| `frontend-design` | Anthropic — [github.com/anthropics/skills](https://github.com/anthropics/skills) |
+| `anti-slop` | miqdadbadjuber — [github.com/miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop) |
+| `humanizer` | blader — [github.com/blader/humanizer](https://github.com/blader/humanizer) |
+| `architecture-diagram-generator` | cocoon-ai — [github.com/cocoon-ai/architecture-diagram-generator](https://github.com/cocoon-ai/architecture-diagram-generator) |
 
 - **Auto-skill**: server mendeteksi niat dari isi pesan (bangun kode →
   persona-agent + coding; jawab singkat → caveman; dst). Panggilan
@@ -107,7 +190,7 @@ Plus `browser` dan `webfetch` kalau pluginnya dipasang.
   Web UI).
 - Batas: semua path di dalam folder project; file biner dan kredensial
   (.env/.pem/.key) ditolak.
-- **Portfolio**: situs statis `projects/portfolio-loka-muse/`,
+- **Portfolio**: situs statis `projects/portfolio-loka/`,
   disajikan di `/projects/<nama>/`.
 
 ### Workflow (RSS digest terjadwal)
