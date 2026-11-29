@@ -73,6 +73,10 @@ tunnel atau reverse proxy sendiri.
 > Di Termux (HP Android) maupun VPS/Linux, perintahnya sama; yang
 > beda hanya tempat menjalankannya.
 
+> Di Termux, jalankan lewat `bash loka_android.sh` supaya server
+> tetap jalan di latar belakang (memasang wake lock otomatis) — lihat
+> "Pemecahan masalah" di bawah.
+
 ### 5. Buka Web UI
 
 Buka `http://127.0.0.1:8088` dan masukkan key yang sama saat diminta.
@@ -206,11 +210,62 @@ TIDAK muncul untuknya — update kali ini manual via `git pull`. Mulai
 rilis berikutnya yang menaikkan nomor versi, badge akan muncul seperti
 biasa.
 
+## Pemecahan masalah
+
+### Server berhenti saat Termux di latar belakang
+
+Android membekukan aplikasi yang di-background (Doze / optimasi
+baterai / app standby), jadi server ikut berhenti walau Termux masih
+tampak jalan. Yang harus dilakukan:
+
+1. Jalankan server lewat `bash loka_android.sh` (bukan langsung
+   `python3 agent/server.py`). Script itu memasang `termux-wake-lock`
+   sebelum server start dan melepasnya saat server berhenti — butuh
+   paket `termux-api` terpasang (`pkg install termux-api`). Tanpa
+   `termux-wake-lock`, script tetap jalan tapi tanpa perlindungan.
+2. Matikan optimasi baterai untuk Termux: Pengaturan → Aplikasi →
+   Termux → Baterai → **Tanpa batasan** (Unrestricted).
+3. Kunci Termux di layar recent apps (ikon kunci/gembok) supaya tidak
+   disapu saat membersihkan aplikasi.
+4. Di HP Xiaomi / Oppo / Vivo / Samsung yang agresif mematikan
+   aplikasi background, aktifkan juga izin **autostart** / **jalan di
+   latar belakang** untuk Termux bila ada di pengaturan.
+
+Wake lock bukan jaminan mutlak — Android tetap bisa membunuh proses
+dalam kondisi ekstrem (mis. memori habis). Progres workflow/scheduler
+yang berhenti saat server mati akan lanjut saat server jalan lagi
+(jadwal yang terlewat ≤ 60 menit tetap dikejar).
+
+### "API Key Salah" / gagal unauthorized
+
+Artinya kunci di browser (`localStorage loka_api_key`) tidak cocok
+dengan `LOKA_API_KEY` yang dipakai saat server di-start. Sejak
+perbaikan ini, UI otomatis meminta kunci ulang begitu server menjawab
+401: kunci lama dibuang, muncul prompt kunci baru, lalu panggilan yang
+gagal dicoba ulang sekali. Bila prompt dibatalkan, tidak ada loop —
+muat ulang halaman untuk mencoba lagi. Pastikan key yang dimasukkan
+sama persis dengan `LOKA_API_KEY` di perintah start server. Server
+yang di-start tanpa `LOKA_API_KEY` tetap terbuka tanpa prompt.
+
+### Chat ke Gemini terasa lama
+
+Diukur: Loka sendiri hanya menambah ~5 ms per chat — waktunya habis
+di jaringan/provider (internet ke Gemini, atau hop 9router-nano bila
+dipakai). Pastikan server tidak sedang dibekukan Android (lihat
+bagian di atas) dan provider yang dipakai memang merespons; tombol
+"Test API" di pengaturan provider menampilkan latensi asli provider.
+Endpoint Gemini native (`.../v1beta` tanpa `/openai`) kini jalan di
+chat seperti di Test API (sebelumnya 404 — sudah diperbaiki);
+endpoint OpenAI-compatible `.../v1beta/openai` tetap jalan. Bila
+provider tidak merespons sama sekali (mis. router beku), Loka gagal
+cepat ~10 detik lalu pindah ke provider berikutnya; provider lambat
+tapi merespons tetap diberi waktu baca 60 detik.
+
 ## Konfigurasi
 
 | Pengaturan | Cara | Keterangan |
 |---|---|---|
-| `LOKA_API_KEY` | env var | Kunci semua `/api/*` kecuali `/api/status` (header `X-Loka-Key` atau `Authorization: Bearer <key>`). Tanpa key, API tetap terbuka di localhost + peringatan di log. UI meminta key sekali lalu menyimpannya di localStorage. |
+| `LOKA_API_KEY` | env var | Kunci semua `/api/*` kecuali `/api/status` (header `X-Loka-Key` atau `Authorization: Bearer <key>`). Tanpa key, API tetap terbuka di localhost + peringatan di log. UI meminta key sekali lalu menyimpannya di localStorage; bila key salah, server menjawab 401 dan UI meminta key ulang (lihat Pemecahan masalah). |
 | `LOKA_PORT` | env var | Port server, default `8088`. |
 | Provider | Web UI atau `data/providers.json` | Tiap entri: `base_url`, `model`, `api_key`, `enabled: true`. Bisa dicampur: 9router-nano + langsung ke Groq/OpenRouter/DeepSeek. Failover berurutan otomatis kalau satu gagal (termasuk 429/kuota). Routing bertingkat: `tier` (`capable`/`cheap`) + `priority`. |
 | Telegram | Tab Workflow → kartu Telegram | Isi bot token (dari @BotFather) + chat ID. Tanpa itu workflow tetap jalan; digest tersimpan ke file. |

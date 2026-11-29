@@ -11,6 +11,7 @@ import time
 import urllib.request
 import urllib.error
 import urllib.parse
+import http.client
 import socketserver
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
@@ -278,6 +279,55 @@ def _extract_test_reply(raw, gemini=False):
         return text[:200]
     except Exception:
         return ""
+
+
+# Timeout panggilan provider di chat (2026-11-30): connect dan read
+# dipisah. Provider yang tidak merespons sama sekali (mis. router
+# beku di background) gagal cepat ~10 detik lalu failover; provider
+# lambat tapi merespons tetap dapat 60 detik baca. urllib hanya punya
+# satu parameter timeout, jadi pemisahan dilakukan lewat subclass
+# HTTP(S)Connection: timeout konstruktor dipakai saat connect, lalu
+# soket dialihkan ke CHAT_READ_TIMEOUT begitu terhubung.
+CHAT_CONNECT_TIMEOUT = 10
+CHAT_READ_TIMEOUT = 60
+
+
+class _SplitTimeoutHTTPConnection(http.client.HTTPConnection):
+    """HTTPConnection yang memakai timeout konstruktor hanya untuk
+    connect, lalu mengalihkan soket ke CHAT_READ_TIMEOUT."""
+
+    def connect(self):
+        super().connect()
+        if self.sock is not None:
+            self.sock.settimeout(CHAT_READ_TIMEOUT)
+
+
+class _SplitTimeoutHTTPSConnection(http.client.HTTPSConnection):
+    """Versi HTTPS dari _SplitTimeoutHTTPConnection."""
+
+    def connect(self):
+        super().connect()
+        if self.sock is not None:
+            self.sock.settimeout(CHAT_READ_TIMEOUT)
+
+
+class _SplitTimeoutHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_SplitTimeoutHTTPConnection, req)
+
+
+class _SplitTimeoutHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_SplitTimeoutHTTPSConnection, req,
+                            context=self._context,
+                            check_hostname=self._check_hostname)
+
+
+def _provider_opener():
+    """Opener urllib untuk panggilan provider chat: connect-timeout
+    dari req.timeout, read-timeout dari _SplitTimeout*Connection."""
+    return urllib.request.build_opener(_SplitTimeoutHTTPHandler(),
+                                       _SplitTimeoutHTTPSHandler())
 
 
 class GatewayHandler(BaseHTTPRequestHandler):
@@ -1029,6 +1079,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # Satu panggilan ke provider (dengan failover): history
             # terbaru dari db[chat_id] + _sys yang sudah dihitung.
             def _call_once():
+                _opener = _provider_opener()
                 for prov in ordered_providers:
                     provider_name = prov.get("name", "Unknown")
                     base_url = prov.get("base_url", "").rstrip("/")
@@ -1036,6 +1087,14 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     model = prov.get("model", "default")
                     if not base_url:
                         continue
+                    # PERBAIKAN 2026-11-30: routing Gemini disamakan
+                    # dengan /api/test-provider — endpoint Gemini native
+                    # (.../v1beta tanpa /openai) memakai :generateContent,
+                    # bukan /chat/completions (yang selalu 404 di sana).
+                    # Provider lain (Groq/OpenRouter/DeepSeek/nano) tidak
+                    # berubah: tetap /chat/completions.
+                    is_gemini_native = ("generativelanguage.googleapis.com" in base_url
+                                        and "/openai" not in base_url)
                     try:
                         # Kirim 10 pesan terakhir (termasuk yang baru
                         # ditambah) supaya model ingat konteks percakapan.
@@ -1043,27 +1102,60 @@ class GatewayHandler(BaseHTTPRequestHandler):
                             {"role": m.get("role", "user"), "content": m.get("content", "")}
                             for m in db[chat_id][-10:]
                         ]
-                        payload = {
-                            "model": model if model != "default" else "default",
-                            "messages": history,
-                            "stream": False
-                        }
-                        if _sys:
-                            payload["messages"] = [{"role": "system", "content": _sys}] + history
-                        if _temp is not None:
-                            payload["temperature"] = _temp
                         headers = {"Content-Type": "application/json"}
-                        if api_key:
-                            headers["Authorization"] = f"Bearer {api_key}"
-                        req = urllib.request.Request(
-                            f"{base_url}/chat/completions",
-                            data=json.dumps(payload).encode(),
-                            headers=headers, method="POST")
-                        with urllib.request.urlopen(req, timeout=60) as resp:
-                            if resp.status == 200:
-                                resp_data = json.loads(resp.read().decode())
-                                _r = resp_data.get("choices", [{}])[0].get("message", {}).get("content", "No content")
-                                return _r, (resp_data.get("usage", {}) or {}), prov
+                        if is_gemini_native:
+                            gemini_model = model if model and model != "default" else "gemini-2.0-flash"
+                            contents = []
+                            for m in history:
+                                role = "model" if m.get("role") == "assistant" else "user"
+                                text = str(m.get("content", ""))
+                                if contents and contents[-1]["role"] == role:
+                                    contents[-1]["parts"].append({"text": text})
+                                else:
+                                    contents.append({"role": role, "parts": [{"text": text}]})
+                            payload = {"contents": contents}
+                            if _sys:
+                                payload["systemInstruction"] = {"parts": [{"text": _sys}]}
+                            if _temp is not None:
+                                payload["generationConfig"] = {"temperature": _temp}
+                            req = urllib.request.Request(
+                                f"{base_url}/models/{gemini_model}:generateContent?key={api_key}",
+                                data=json.dumps(payload).encode(),
+                                headers=headers, method="POST")
+                            with _opener.open(req, timeout=CHAT_CONNECT_TIMEOUT) as resp:
+                                if resp.status == 200:
+                                    resp_data = json.loads(resp.read().decode())
+                                    cands = resp_data.get("candidates") or []
+                                    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                                    _r = (parts[0].get("text") or "") if parts else "No content"
+                                    meta = resp_data.get("usageMetadata") or {}
+                                    usage = {
+                                        "prompt_tokens": meta.get("promptTokenCount", 0),
+                                        "completion_tokens": meta.get("candidatesTokenCount", 0),
+                                        "total_tokens": meta.get("totalTokenCount", 0),
+                                    }
+                                    return _r, usage, prov
+                        else:
+                            payload = {
+                                "model": model if model != "default" else "default",
+                                "messages": history,
+                                "stream": False
+                            }
+                            if _sys:
+                                payload["messages"] = [{"role": "system", "content": _sys}] + history
+                            if _temp is not None:
+                                payload["temperature"] = _temp
+                            if api_key:
+                                headers["Authorization"] = f"Bearer {api_key}"
+                            req = urllib.request.Request(
+                                f"{base_url}/chat/completions",
+                                data=json.dumps(payload).encode(),
+                                headers=headers, method="POST")
+                            with _opener.open(req, timeout=CHAT_CONNECT_TIMEOUT) as resp:
+                                if resp.status == 200:
+                                    resp_data = json.loads(resp.read().decode())
+                                    _r = resp_data.get("choices", [{}])[0].get("message", {}).get("content", "No content")
+                                    return _r, (resp_data.get("usage", {}) or {}), prov
                     except Exception as e:
                         # Failover: catat kenapa provider ini gagal
                         # (termasuk 429 / kuota habis), lalu coba berikutnya.

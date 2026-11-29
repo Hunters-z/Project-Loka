@@ -2456,24 +2456,80 @@
             'X-Loka-Key': localStorage.getItem('loka_api_key') || ''
           };
         },
-        ensureApiKey() {
+        ensureApiKey(force = false) {
+          // force = kunci lama sudah terbukti salah (401): buang dulu,
+          // lalu tanyakan ulang dengan prompt yang sama.
+          if (force) localStorage.removeItem('loka_api_key');
           let key = localStorage.getItem('loka_api_key');
           if (!key) {
-            key = prompt('Masukkan API Key Loka (sama seperti LOKA_API_KEY di Termux):');
+            key = prompt(force
+              ? 'API Key salah — masukkan API Key Loka yang benar (sama seperti LOKA_API_KEY di Termux):'
+              : 'Masukkan API Key Loka (sama seperti LOKA_API_KEY di Termux):');
+            // Catat hasil prompt ('' kalau dibatalkan) supaya panggilan
+            // /api lain tidak menagih prompt yang sama berulang kali
+            // dalam satu muatan halaman.
+            this._apiKeyPromptedKey = key ? key.trim() : '';
+            this._apiKeyPromptedAt = Date.now();
             if (key) localStorage.setItem('loka_api_key', key.trim());
           }
           return localStorage.getItem('loka_api_key') || '';
+        },
+        // Toast "API Key Salah" yang sudah ada — dibatasi satu kali per
+        // 2 detik supaya panggilan /api paralel tidak menumpuk toast sama.
+        toastApiKeySalah() {
+          if (Date.now() - (this._apiKeyToastAt || 0) < 2000) return;
+          this._apiKeyToastAt = Date.now();
+          this.pushToast('warning', 'API Key Salah', 'LOKA_API_KEY tidak cocok — periksa kunci di server dan di browser (localStorage loka_api_key).');
+        },
+        // Pembungkus SEMUA panggilan /api/*: kirim header X-Loka-Key
+        // seperti biasa; bila server menjawab 401 (kunci tersimpan
+        // salah), buang kunci itu, minta kunci ulang sekali lewat
+        // ensureApiKey(true), lalu coba ulang panggilan yang gagal
+        // SEKALI dengan kunci baru. Bila pengguna membatalkan prompt,
+        // berhenti — toast, tanpa loop prompt.
+        async apiFetch(url, options = {}) {
+          const doFetch = () => fetch(url, { ...options, headers: this.apiHeaders() });
+          let sentKey = localStorage.getItem('loka_api_key') || '';
+          let res = await doFetch();
+          if (res.status !== 401) return res;
+          const curKey = localStorage.getItem('loka_api_key') || '';
+          // Permintaan ini dikirim dengan kunci lama, sementara kunci di
+          // localStorage sudah diperbarui oleh panggilan /api lain yang
+          // 401 berbarengan: coba ulang sekali dengan kunci baru, tanpa
+          // prompt lagi (dan tanpa membuang kunci yang baru dibetulkan).
+          if (curKey && curKey !== sentKey) {
+            const retry = await doFetch();
+            if (retry.status === 401) this.toastApiKeySalah();
+            return retry;
+          }
+          // Kunci yang dipakai permintaan ini baru saja ditanyakan
+          // (dibatalkan, atau tetap ditolak sesudah minta ulang):
+          // jangan menagih prompt lagi — cukup toast, biarkan pengguna
+          // memicu ulang secara manual.
+          if (sentKey === this._apiKeyPromptedKey && Date.now() - (this._apiKeyPromptedAt || 0) < 60000) {
+            this.toastApiKeySalah();
+            return res;
+          }
+          // Satu prompt bersama untuk semua panggilan /api yang 401
+          // berbarengan (mis. /api/status + /api/usage di showServerStatus).
+          if (!this._apiKeyReauth) {
+            this._apiKeyReauth = Promise.resolve(this.ensureApiKey(true));
+            setTimeout(() => { this._apiKeyReauth = null; }, 1000);
+          }
+          const newKey = await this._apiKeyReauth;
+          if (!newKey) { this.toastApiKeySalah(); return res; }
+          const retry = await doFetch();
+          if (retry.status === 401) this.toastApiKeySalah();
+          return retry;
         },
 
         // Load Loka backend data
         async loadLokaData() {
           try {
-            this.ensureApiKey();
-            // Load skills
-            const skillsRes = await fetch('/api/skills', { headers: this.apiHeaders() });
-            if (skillsRes.status === 401) {
-              this.pushToast('warning', 'API Key Salah', 'LOKA_API_KEY tidak cocok — periksa kunci di server dan di browser (localStorage loka_api_key).');
-            }
+            // Tanpa ensureApiKey() di muka: kunci hanya ditanyakan bila
+            // server menjawab 401 (lihat apiFetch) — server tanpa kunci
+            // jalan tanpa prompt sama sekali.
+            const skillsRes = await this.apiFetch('/api/skills');
             if (skillsRes.ok) {
               const skillsData = await skillsRes.json();
               if (skillsData.skills && skillsData.skills.length > 0) {
@@ -2511,7 +2567,7 @@
             }
 
             // Load memory (facts bisa list atau objek key->teks)
-            const memRes = await fetch('/api/memory', { headers: this.apiHeaders() });
+            const memRes = await this.apiFetch('/api/memory', { headers: this.apiHeaders() });
             if (memRes.ok) {
               const memData = await memRes.json();
               const factsRaw = memData.facts;
@@ -2533,7 +2589,7 @@
             }
 
             // Load providers
-            const provRes = await fetch('/api/providers', { headers: this.apiHeaders() });
+            const provRes = await this.apiFetch('/api/providers', { headers: this.apiHeaders() });
             if (provRes.ok) {
               const provData = await provRes.json();
               if (provData.providers && provData.providers.length > 0) {
@@ -2576,7 +2632,7 @@
         // load dan setelah tiap chat berhasil.
         async loadUsage() {
           try {
-            const res = await fetch('/api/usage', { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/usage', { headers: this.apiHeaders() });
             if (!res.ok) return;
             const u = await res.json();
             this.usageToday = (u.today && u.today.total_tokens) || 0;
@@ -2591,7 +2647,7 @@
         // RAM server NYATA dari /api/status (VmRSS proses Loka).
         async loadServerStatus() {
           try {
-            const res = await fetch('/api/status', { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/status', { headers: this.apiHeaders() });
             if (!res.ok) return;
             const s = await res.json();
             if (s.mem_mb != null && this.agents[0]) this.agents[0].mem = s.mem_mb + ' MB';
@@ -2605,7 +2661,7 @@
         async checkUpdate(force = false) {
           try {
             this.updateChecking = true;
-            const res = await fetch('/api/update/check', { method: force ? 'POST' : 'GET', headers: this.apiHeaders(), body: force ? '{}' : undefined });
+            const res = await this.apiFetch('/api/update/check', { method: force ? 'POST' : 'GET', headers: this.apiHeaders(), body: force ? '{}' : undefined });
             if (!res.ok) return;
             const d = await res.json();
             this.updateCurrent = d.current || null;
@@ -2621,7 +2677,7 @@
         // Simpan repo GitHub untuk cek update, lalu cek sekali.
         async saveUpdateRepo() {
           try {
-            const res = await fetch('/api/update/config', { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify({ repo: this.updateRepo }) });
+            const res = await this.apiFetch('/api/update/config', { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify({ repo: this.updateRepo }) });
             if (!res.ok) return;
             this.pushToast('success', 'Repo Update Disimpan', 'Cek update kini memakai repo ' + (this.updateRepo || '(belum diisi)') + '.');
             await this.checkUpdate(true);
@@ -2631,7 +2687,7 @@
         // Projects — daftar project dari backend
         async loadProjects() {
           try {
-            const res = await fetch('/api/projects', { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/projects', { headers: this.apiHeaders() });
             if (!res.ok) return;
             const data = await res.json();
             this.projects = data.projects || [];
@@ -2640,7 +2696,7 @@
         },
         async selectProject(id) {
           try {
-            const res = await fetch('/api/projects/' + id, { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify({ action: 'select' }) });
+            const res = await this.apiFetch('/api/projects/' + id, { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify({ action: 'select' }) });
             if (!res.ok) { this.pushToast('warning', 'Gagal', 'Project tidak bisa dipilih.'); return; }
             const data = await res.json();
             this.activeProjectId = data.project.id;
@@ -2654,7 +2710,7 @@
           const name = (this.newProject.name || '').trim();
           if (!name) { this.pushToast('warning', 'Validasi Gagal', 'Nama project wajib diisi.'); return; }
           try {
-            const res = await fetch('/api/projects', { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify(this.newProject) });
+            const res = await this.apiFetch('/api/projects', { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify(this.newProject) });
             if (!res.ok) { this.pushToast('warning', 'Gagal', 'Project tidak bisa ditambah.'); return; }
             const data = await res.json();
             this.projects.push(data.project);
@@ -2667,7 +2723,7 @@
           const proj = this.projects.find(p => p.id === id);
           if (!confirm(`Hapus project "${proj ? proj.name : id}"?\n\nCuma entrinya yang dihapus dari daftar — file project tidak ikut terhapus, dan project bisa ditambah lagi kapan saja.`)) return;
           try {
-            const res = await fetch('/api/projects/' + id, { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify({ action: 'delete' }) });
+            const res = await this.apiFetch('/api/projects/' + id, { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify({ action: 'delete' }) });
             if (!res.ok) return;
             const data = await res.json();
             this.projects = data.projects || [];
@@ -2685,7 +2741,7 @@
           this.projectFilesError = '';
           this.fileEditorOpen = false;
           try {
-            const res = await fetch('/api/projects/' + pid + '/files', { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/projects/' + pid + '/files', { headers: this.apiHeaders() });
             const data = await res.json();
             if (!res.ok) { this.projectFilesError = data.error || 'Tidak bisa membaca folder project.'; return; }
             this.projectFiles = data.files || [];
@@ -2697,7 +2753,7 @@
         },
         async openProjectFile(path) {
           try {
-            const res = await fetch('/api/projects/' + this.fileProjectId + '/file?path=' + encodeURIComponent(path), { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/projects/' + this.fileProjectId + '/file?path=' + encodeURIComponent(path), { headers: this.apiHeaders() });
             const data = await res.json();
             if (!res.ok) { this.pushToast('warning', 'Gagal Membuka', data.error || 'File tidak bisa dibaca.'); return; }
             this.fileEditorPath = data.path;
@@ -2708,7 +2764,7 @@
         },
         async writeProjectFile(pid, path, content) {
           try {
-            const res = await fetch('/api/projects/' + pid + '/file', { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify({ path, content }) });
+            const res = await this.apiFetch('/api/projects/' + pid + '/file', { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify({ path, content }) });
             const data = await res.json();
             if (!res.ok) { this.pushToast('error', 'Gagal Menyimpan', data.error || 'Tidak bisa menulis file.'); return false; }
             this.pushToast('success', 'File Disimpan', path + ' tersimpan' + (data.backup ? ' (versi lama jadi .bak).' : '.'));
@@ -2734,7 +2790,7 @@
             return;
           }
           try {
-            const res = await fetch('/api/projects/' + this.fileProjectId + '/file?path=' + encodeURIComponent(path), { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/projects/' + this.fileProjectId + '/file?path=' + encodeURIComponent(path), { headers: this.apiHeaders() });
             const data = await res.json();
             if (!res.ok) { this.pushToast('warning', 'Gagal Melampirkan', data.error || 'File tidak bisa dibaca.'); return; }
             // Batasi konteks: maks 30.000 karakter per file.
@@ -2878,7 +2934,7 @@
           let current;
           let isNew = false;
           try {
-            const res = await fetch('/api/projects/' + pid + '/file?path=' + encodeURIComponent(path), { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/projects/' + pid + '/file?path=' + encodeURIComponent(path), { headers: this.apiHeaders() });
             const data = await res.json();
             if (!res.ok) {
               if (hunks.length === 1 && hunks[0].old === '') {
@@ -2923,12 +2979,12 @@
         // Workflow — daftar workflow dari backend (bukan localStorage)
         async loadWorkflows() {
           try {
-            const cfgRes = await fetch('/api/workflow/config', { headers: this.apiHeaders() });
+            const cfgRes = await this.apiFetch('/api/workflow/config', { headers: this.apiHeaders() });
             if (cfgRes.ok) {
               const cfg = await cfgRes.json();
               this.workflowTelegram = { configured: !!cfg.telegram_configured, chat_id: cfg.chat_id || '' };
             }
-            const res = await fetch('/api/workflow/workflows', { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/workflow/workflows', { headers: this.apiHeaders() });
             if (!res.ok) return;
             const data = await res.json();
             const iconFor = (id) => (id || '').includes('garapan') ? 'coins' : 'newspaper';
@@ -2975,7 +3031,7 @@
         // UI hanya mencerminkannya ke session lokal.
         async syncWorkflowChatSession() {
           try {
-            const res = await fetch('/api/history/workflow', { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/history/workflow', { headers: this.apiHeaders() });
             if (!res.ok) return;
             const data = await res.json();
             const msgs = (data.messages || []).filter(m => m.role === 'assistant' && m.content);
@@ -3017,7 +3073,7 @@
         // Loka sebagai kartu agent dengan badge provider "Telegram".
         async syncTelegramChatSession() {
           try {
-            const res = await fetch('/api/history/telegram', { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/history/telegram', { headers: this.apiHeaders() });
             if (!res.ok) return;
             const data = await res.json();
             const msgs = (data.messages || []).filter(m => m.content);
@@ -3061,7 +3117,7 @@
           // endpoint-nya 404 (sengaja), jadi jangan dipanggil.
           if (!this.plugins.some(p => p.id === 'browser' && p.installed)) return;
           try {
-            const res = await fetch('/api/browser/config', { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/browser/config', { headers: this.apiHeaders() });
             if (!res.ok) return;
             const cfg = await res.json();
             this.browserCfg = { ...this.browserCfg, ...cfg };
@@ -3070,7 +3126,7 @@
 
         async saveBrowserConfig() {
           try {
-            const res = await fetch('/api/browser/config', {
+            const res = await this.apiFetch('/api/browser/config', {
               method: 'POST', headers: this.apiHeaders(),
               body: JSON.stringify(this.browserCfg)
             });
@@ -3087,7 +3143,7 @@
 
         async checkBrowserStatus() {
           try {
-            const res = await fetch('/api/browser/status', { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/browser/status', { headers: this.apiHeaders() });
             if (!res.ok) throw new Error('HTTP ' + res.status);
             this.browserStatus = await res.json();
           } catch(e) {
@@ -3098,7 +3154,7 @@
         // Plugin: daftar plugin + pasang/copot (tanpa restart server).
         async loadPlugins() {
           try {
-            const res = await fetch('/api/plugins', { headers: this.apiHeaders() });
+            const res = await this.apiFetch('/api/plugins', { headers: this.apiHeaders() });
             if (!res.ok) return;
             const data = await res.json();
             this.plugins = data.plugins || [];
@@ -3108,7 +3164,7 @@
 
         async installPlugin(id) {
           try {
-            const res = await fetch('/api/plugins/' + id, {
+            const res = await this.apiFetch('/api/plugins/' + id, {
               method: 'POST', headers: this.apiHeaders(),
               body: JSON.stringify({ action: 'install' })
             });
@@ -3125,7 +3181,7 @@
 
         async uninstallPlugin(id) {
           try {
-            const res = await fetch('/api/plugins/' + id, {
+            const res = await this.apiFetch('/api/plugins/' + id, {
               method: 'POST', headers: this.apiHeaders(),
               body: JSON.stringify({ action: 'uninstall' })
             });
@@ -3204,7 +3260,7 @@
           this.pushToast('info', 'Menguji Koneksi...', `Menghubungkan ke ${prov.name}...`);
           try {
             const start = performance.now();
-            const res = await fetch('/api/test-provider', {
+            const res = await this.apiFetch('/api/test-provider', {
               method: 'POST',
               headers: this.apiHeaders(),
               body: JSON.stringify({ endpoint: prov.endpoint, apiKey: prov.apiKey, model: prov.model })
@@ -3230,7 +3286,7 @@
         async runWorkflowStep(step) {
           this.pushToast('info', 'Workflow', `Menjalankan ${step.name}...`);
           try {
-            const res = await fetch('/api/workflow/run', {
+            const res = await this.apiFetch('/api/workflow/run', {
               method: 'POST', headers: this.apiHeaders(),
               body: JSON.stringify({ id: step.id })
             });
@@ -3274,7 +3330,7 @@
             limit = parseInt(l) || cur;
           }
           try {
-            const res = await fetch('/api/workflow/workflows/' + encodeURIComponent(step.id), {
+            const res = await this.apiFetch('/api/workflow/workflows/' + encodeURIComponent(step.id), {
               method: 'POST', headers: this.apiHeaders(),
               body: JSON.stringify({ cron: cron || undefined, rss, limit })
             });
@@ -3302,7 +3358,7 @@
             return;
           }
           try {
-            const res = await fetch('/api/workflow/config', {
+            const res = await this.apiFetch('/api/workflow/config', {
               method: 'POST', headers: this.apiHeaders(),
               body: JSON.stringify({ bot_token: this.tgToken.trim(), chat_id: this.tgChatId.trim() })
             });
@@ -3331,7 +3387,7 @@
           const template = prompt('Jenis digest: ketik "ai" atau "garapan":', 'ai');
           if (template === null) return;
           try {
-            const res = await fetch('/api/workflow/workflows', {
+            const res = await this.apiFetch('/api/workflow/workflows', {
               method: 'POST', headers: this.apiHeaders(),
               body: JSON.stringify({ name, cron, rss_urls: urlsRaw.split(','), limit: parseInt(limit) || 5, template })
             });
@@ -3350,7 +3406,7 @@
           const w = step._raw;
           if (!w) return;
           try {
-            const res = await fetch('/api/workflow/workflows/' + encodeURIComponent(step.id), {
+            const res = await this.apiFetch('/api/workflow/workflows/' + encodeURIComponent(step.id), {
               method: 'POST', headers: this.apiHeaders(),
               body: JSON.stringify({ active: !w.active })
             });
@@ -3368,7 +3424,7 @@
         async deleteWorkflowStep(step) {
           if (!confirm(`Hapus workflow "${step.name}"? File workflow-nya akan dihapus dari server.`)) return;
           try {
-            const res = await fetch('/api/workflow/workflows/' + encodeURIComponent(step.id), {
+            const res = await this.apiFetch('/api/workflow/workflows/' + encodeURIComponent(step.id), {
               method: 'POST', headers: this.apiHeaders(),
               body: JSON.stringify({ delete: true })
             });
@@ -3451,7 +3507,7 @@
           // edit berikutnya mengenai provider yang sama di backend.
           let savedId = 'prov-' + Date.now();
           try {
-            const res = await fetch('/api/providers/add', {
+            const res = await this.apiFetch('/api/providers/add', {
               method: 'POST',
               headers: this.apiHeaders(),
               body: JSON.stringify({
@@ -3491,7 +3547,7 @@
         // provider yang gagal terhapus di server tidak "hidup lagi".
         async reloadProviders() {
           try {
-            const provRes = await fetch('/api/providers', { headers: this.apiHeaders() });
+            const provRes = await this.apiFetch('/api/providers', { headers: this.apiHeaders() });
             if (!provRes.ok) return false;
             const provData = await provRes.json();
             this.providers = (provData.providers || []).map((p, idx) => ({
@@ -3524,7 +3580,7 @@
           // berhasil kalau provider itu benar-benar hilang dari server.
           let res;
           try {
-            res = await fetch('/api/providers/delete', {
+            res = await this.apiFetch('/api/providers/delete', {
               method: 'POST', headers: this.apiHeaders(),
               body: JSON.stringify({ id, name: prov.name, endpoint: prov.endpoint })
             });
@@ -3571,7 +3627,7 @@
           // Simpan ke backend supaya ranking /api/chat ikut berubah.
           const prios = {};
           this.providers.forEach(p => { prios[p.id] = p.priority; });
-          fetch('/api/providers/priority', {
+          this.apiFetch('/api/providers/priority', {
             method: 'POST', headers: this.apiHeaders(),
             body: JSON.stringify({ priorities: prios })
           }).catch(() => { /* tetap tersimpan lokal */ });
@@ -3672,7 +3728,7 @@
           this.pushToast('info', 'Workflow', `Menjalankan ${aktif.length} workflow...`);
           for (const w of aktif) {
             try {
-              const res = await fetch('/api/workflow/run', {
+              const res = await this.apiFetch('/api/workflow/run', {
                 method: 'POST', headers: this.apiHeaders(),
                 body: JSON.stringify({ id: w.id })
               });
@@ -3691,8 +3747,8 @@
         async showServerStatus() {
           try {
             const [stRes, uRes] = await Promise.all([
-              fetch('/api/status', { headers: this.apiHeaders() }),
-              fetch('/api/usage', { headers: this.apiHeaders() })
+              this.apiFetch('/api/status', { headers: this.apiHeaders() }),
+              this.apiFetch('/api/usage', { headers: this.apiHeaders() })
             ]);
             if (!stRes.ok) { this.pushToast('warning', 'Status', 'Server tidak menjawab.'); return; }
             const st = await stRes.json();
@@ -3720,7 +3776,7 @@
           if (!id) { this.pushToast('warning', 'Belum ada project', 'Pilih project dulu di menu Project Aktif.'); return; }
           this.pushToast('info', 'Membuat backup...', 'Mengarsip file project jadi .zip.');
           try {
-            const res = await fetch('/api/projects/' + id + '/backup', { method: 'POST', headers: this.apiHeaders(), body: '{}' });
+            const res = await this.apiFetch('/api/projects/' + id + '/backup', { method: 'POST', headers: this.apiHeaders(), body: '{}' });
             const data = await res.json();
             if (!res.ok || !data.ok) { this.pushToast('warning', 'Backup gagal', data.error || 'Tidak bisa membuat backup.'); return; }
             const kb = data.size_bytes >= 1024 ? (data.size_bytes / 1024).toFixed(1) + ' KB' : data.size_bytes + ' B';
@@ -3755,7 +3811,7 @@
           try {
             const headers = this.apiHeaders();
             headers['Content-Type'] = 'application/zip';
-            const res = await fetch('/api/projects/' + projectId + '/restore', { method: 'POST', headers, body: file });
+            const res = await this.apiFetch('/api/projects/' + projectId + '/restore', { method: 'POST', headers, body: file });
             const data = await res.json();
             if (!res.ok || !data.ok) { this.pushToast('warning', 'Restore project gagal', data.error || 'Tidak bisa memulihkan project.'); return; }
             this.pushToast('success', 'Project dipulihkan', `${data.restored_files} file dipulihkan. Backup pengaman: ${data.safety_backup}.`);
@@ -3768,7 +3824,7 @@
         async backupData() {
           this.pushToast('info', 'Membuat backup data...', 'Mengarsip seluruh data Loka jadi .zip.');
           try {
-            const res = await fetch('/api/backup/data', { method: 'POST', headers: this.apiHeaders(), body: '{}' });
+            const res = await this.apiFetch('/api/backup/data', { method: 'POST', headers: this.apiHeaders(), body: '{}' });
             const data = await res.json();
             if (!res.ok || !data.ok) { this.pushToast('warning', 'Backup data gagal', data.error || 'Tidak bisa membuat backup data.'); return; }
             const kb = data.size_bytes >= 1024 ? (data.size_bytes / 1024).toFixed(1) + ' KB' : data.size_bytes + ' B';
@@ -3798,7 +3854,7 @@
           try {
             const headers = this.apiHeaders();
             headers['Content-Type'] = 'application/zip';
-            const res = await fetch('/api/backup/restore', { method: 'POST', headers, body: file });
+            const res = await this.apiFetch('/api/backup/restore', { method: 'POST', headers, body: file });
             const data = await res.json();
             if (!res.ok || !data.ok) { this.pushToast('warning', 'Restore gagal', data.error || 'Tidak bisa memulihkan data.'); return; }
             this.pushToast('success', 'Data dipulihkan', `${data.restored_files} file dipulihkan. Backup pengaman: ${data.safety_backup}. Halaman dimuat ulang...`);
@@ -3905,7 +3961,7 @@
           // Call Loka API chat (ukur durasi nyata untuk kartu balasan)
           const chatT0 = performance.now();
           try {
-            const chatRes = await fetch('/api/chat', {
+            const chatRes = await this.apiFetch('/api/chat', {
               method: 'POST',
               headers: this.apiHeaders(),
               body: JSON.stringify({
@@ -4026,7 +4082,7 @@
         // jejak auditnya ada: siapa (user), apa, setuju/tolak.
         async recordApprovalDecision(msg, decision) {
           try {
-            await fetch('/api/evidence', {
+            await this.apiFetch('/api/evidence', {
               method: 'POST', headers: this.apiHeaders(),
               body: JSON.stringify({
                 kind: 'approval',
@@ -4271,7 +4327,7 @@ def verified_agent_output():
         // dan pindah HP. Kalau gagal, fakta tetap ada di browser saja.
         async syncMemoriesToServer() {
           try {
-            const res = await fetch('/api/memory', { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify({ facts: this.memories.map(m => ({ tag: m.tag, text: m.text })) }) });
+            const res = await this.apiFetch('/api/memory', { method: 'POST', headers: this.apiHeaders(), body: JSON.stringify({ facts: this.memories.map(m => ({ tag: m.tag, text: m.text })) }) });
             const data = await res.json();
             if (!res.ok || !data.ok) this.pushToast('warning', 'Memori tersimpan lokal saja', 'Gagal menyimpan ke server — coba lagi nanti.');
           } catch(e) { this.pushToast('warning', 'Memori tersimpan lokal saja', 'Tidak bisa terhubung ke backend.'); }

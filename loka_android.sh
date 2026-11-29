@@ -6,6 +6,39 @@ set -e
 
 LOKA_DIR="$HOME/android-offline-agent/loka-gateway"
 
+# --- Wake lock (Termux) ---
+# Mencegah Android membekukan Termux saat di latar belakang (Doze /
+# optimasi baterai / app standby) sehingga server ikut berhenti.
+# Kunci dipasang sebelum server start dan dilepas saat server berhenti,
+# lewat trap agar selalu dilepas walau script dihentikan paksa.
+WAKE_LOCK_AKTIF=0
+
+lepas_wake_lock() {
+    if [ "$WAKE_LOCK_AKTIF" = "1" ]; then
+        echo "[LOKA] Melepas wake lock (termux-wake-unlock)..."
+        termux-wake-unlock || echo "[LOKA] Peringatan: gagal melepas wake lock."
+        WAKE_LOCK_AKTIF=0
+    fi
+}
+
+trap lepas_wake_lock EXIT
+trap 'lepas_wake_lock; exit 130' INT
+trap 'lepas_wake_lock; exit 143' TERM
+
+pasang_wake_lock() {
+    if command -v termux-wake-lock >/dev/null 2>&1; then
+        echo "[LOKA] Memasang wake lock (termux-wake-lock) agar server tetap jalan di latar belakang..."
+        if termux-wake-lock; then
+            WAKE_LOCK_AKTIF=1
+            echo "[LOKA] Wake lock aktif."
+        else
+            echo "[LOKA] Peringatan: gagal memasang wake lock, server tetap dijalankan tanpa wake lock."
+        fi
+    else
+        echo "[LOKA] Peringatan: termux-wake-lock tidak ditemukan (bukan Termux?), server dijalankan tanpa wake lock."
+    fi
+}
+
 echo "[LOKA] Menyiapkan folder web..."
 mkdir -p "$LOKA_DIR/web"
 mkdir -p "$LOKA_DIR/data"
@@ -142,6 +175,8 @@ if [ ! -f "$LOKA_DIR/web/index.html" ]; then
 </html>
 EOT
 fi
+
+pasang_wake_lock
 
 echo "[LOKA] Menjalankan server di port 8088..."
 cd "$LOKA_DIR"

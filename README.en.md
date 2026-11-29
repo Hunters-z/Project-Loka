@@ -73,6 +73,10 @@ needs an SSH tunnel or your own reverse proxy.
 > On Termux (Android phone) or a VPS/Linux, the commands are the
 > same; only where you run them differs.
 
+> On Termux, start with `bash loka_android.sh` so the server keeps
+> running in the background (it installs a wake lock automatically) —
+> see "Troubleshooting" below.
+
 ### 5. Open the Web UI
 
 Open `http://127.0.0.1:8088` and enter the same key when asked.
@@ -208,11 +212,65 @@ does NOT appear for it — update manually with `git pull` this time.
 From the next release that raises the version number, the badge will
 appear as usual.
 
+## Troubleshooting
+
+### The server stops when Termux is in the background
+
+Android freezes backgrounded apps (Doze / battery optimization / app
+standby), so the server stops even though Termux still looks alive.
+What to do:
+
+1. Start the server with `bash loka_android.sh` (not `python3
+   agent/server.py` directly). The script installs a
+   `termux-wake-lock` before the server starts and releases it when
+   the server stops — it needs the `termux-api` package
+   (`pkg install termux-api`). Without `termux-wake-lock` the script
+   still runs, just unprotected.
+2. Turn off battery optimization for Termux: Settings → Apps →
+   Termux → Battery → **Unrestricted**.
+3. Lock Termux in the recent-apps screen (lock icon) so it is not
+   swept away when clearing apps.
+4. On Xiaomi / Oppo / Vivo / Samsung phones, which aggressively kill
+   background apps, also enable **autostart** / **run in background**
+   permission for Termux if your settings have it.
+
+A wake lock is not an absolute guarantee — Android can still kill the
+process in extreme conditions (e.g. out of memory). Workflow /
+scheduler progress that stopped while the server was down resumes
+when the server runs again (schedules missed by up to 60 minutes are
+still caught up).
+
+### "API Key Salah" / unauthorized failure
+
+It means the key in the browser (`localStorage loka_api_key`) does
+not match the `LOKA_API_KEY` used when the server was started. Since
+this fix, the UI automatically asks for the key again as soon as the
+server answers 401: the old key is discarded, a prompt for the new
+key appears, and the failed call is retried once. If the prompt is
+cancelled, there is no loop — reload the page to try again. Make sure
+the key you enter matches the `LOKA_API_KEY` in the server start
+command exactly. A server started without `LOKA_API_KEY` stays open
+with no prompt.
+
+### Chats to Gemini feel slow
+
+Measured: Loka itself adds only ~5 ms per chat — the time is spent
+on the network/provider side (internet to Gemini, or the 9router-nano
+hop if you use one). Make sure the server is not being frozen by
+Android (see above) and that the provider actually responds; the
+"Test API" button in provider settings shows the provider's real
+latency. The native Gemini endpoint (`.../v1beta` without `/openai`)
+now works in chat just like in the Test API (it used to 404 — fixed);
+the OpenAI-compatible endpoint `.../v1beta/openai` still works. If a
+provider does not respond at all (e.g. a frozen router), Loka fails
+fast after ~10 seconds and moves to the next provider; a slow but
+responding provider still gets a 60-second read window.
+
 ## Configuration
 
 | Setting | How | Notes |
 |---|---|---|
-| `LOKA_API_KEY` | env var | Key for all `/api/*` except `/api/status` (header `X-Loka-Key` or `Authorization: Bearer <key>`). Without a key, the API stays open on localhost + a warning in the log. The UI asks for the key once, then stores it in localStorage. |
+| `LOKA_API_KEY` | env var | Key for all `/api/*` except `/api/status` (header `X-Loka-Key` or `Authorization: Bearer <key>`). Without a key, the API stays open on localhost + a warning in the log. The UI asks for the key once, then stores it in localStorage; if the key is wrong, the server answers 401 and the UI asks for the key again (see Troubleshooting). |
 | `LOKA_PORT` | env var | Server port, default `8088`. |
 | Provider | Web UI or `data/providers.json` | Each entry: `base_url`, `model`, `api_key`, `enabled: true`. Can be mixed: 9router-nano + direct Groq/OpenRouter/DeepSeek. Sequential failover if one fails (including 429/quota). Tiered routing: `tier` (`capable`/`cheap`) + `priority`. |
 | Telegram | Workflow tab → Telegram card | Fill in the bot token (from @BotFather) + chat ID. Without them workflows still run; digests are saved to files. |
