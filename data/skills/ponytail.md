@@ -1,8 +1,8 @@
 ---
 name: ponytail
 description: Kerjakan tugas coding dengan perubahan sekecil mungkin yang tetap lengkap — YAGNI, stdlib dulu, tanpa fitur yang tidak diminta. Dipakai kalau user bilang /ponytail, "paling simpel", atau YAGNI.
-creator: Loka Muse
-source: 
+creator: DietrichGebert
+source: https://github.com/DietrichGebert/ponytail
 ---
 
 # Ponytail

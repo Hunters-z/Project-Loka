@@ -181,8 +181,8 @@ Skill dari file `data/skills/*.md`, dibaca progresif. 5 skill bawaan:
 
 | Skill | Pakai | Fungsi | Pembuat |
 |---|---|---|---|
-| `caveman` | `/caveman` | Jawaban singkat tanpa basa-basi | Loka Muse |
-| `ponytail` | `/ponytail` | Perubahan kode sekecil mungkin | Loka Muse |
+| `caveman` | `/caveman` | Jawaban singkat tanpa basa-basi | JuliusBrussee — [github.com/JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman) |
+| `ponytail` | `/ponytail` | Perubahan kode sekecil mungkin | DietrichGebert — [github.com/DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) |
 | `coding` | otomatis / `/coding` | Baca + edit file project | Loka Muse |
 | `persona-agent` | `/persona-agent` | Membangun fitur: pahami → baca file → rencana singkat → patch per baris → laporkan + cara tes | Loka Muse |
 | `workflow-digest` | otomatis | Cara kerja digest RSS + workflow | Loka Muse |

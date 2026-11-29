@@ -183,8 +183,8 @@ skills:
 
 | Skill | Use | Function | Creator |
 |---|---|---|---|
-| `caveman` | `/caveman` | Short answers, no fluff | Loka Muse |
-| `ponytail` | `/ponytail` | Smallest possible code change | Loka Muse |
+| `caveman` | `/caveman` | Short answers, no fluff | JuliusBrussee — [github.com/JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman) |
+| `ponytail` | `/ponytail` | Smallest possible code change | DietrichGebert — [github.com/DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) |
 | `coding` | automatic / `/coding` | Read + edit project files | Loka Muse |
 | `persona-agent` | `/persona-agent` | Building features: understand → read files → short plan → patch line by line → report + how to test | Loka Muse |
 | `workflow-digest` | automatic | How RSS digests + workflows work | Loka Muse |
