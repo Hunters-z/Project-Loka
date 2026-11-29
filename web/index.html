@@ -2025,6 +2025,32 @@
           <p x-show="updateError" class="text-[11px] text-red-600 leading-relaxed" x-text="'Tidak bisa mengecek update: ' + updateError"></p>
           <p x-show="!updateRepo" class="text-[11px] text-slate-500 leading-relaxed">Repo belum diisi — badge update tidak tampil sampai repo GitHub diisi.</p>
         </div>
+        <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+          <div class="flex items-center gap-2">
+            <span class="w-8 h-8 rounded-xl bg-slate-200 text-slate-600 flex items-center justify-center shrink-0">
+              <i data-lucide="power" class="w-4 h-4"></i>
+            </span>
+            <div>
+              <p class="font-bold text-slate-900">Server</p>
+              <p class="text-[11px] text-slate-500">Restart atau matikan gateway Loka (port 8088).</p>
+            </div>
+          </div>
+          <p class="text-[11px] text-slate-600 leading-relaxed">Restart: server berhenti sebentar lalu nyala lagi — kunci dan data sama, chat tersimpan di disk. Matikan: gateway berhenti total dan Web UI tidak bisa dipakai sampai server dinyalakan lagi dari Termux.</p>
+          <div class="flex gap-2">
+            <button @click="restartGateway()" :disabled="serverRestarting" class="flex-1 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-bold transition-colors flex items-center justify-center gap-2">
+              <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+              <span x-text="serverRestarting ? 'Me-restart…' : 'Restart Gateway'"></span>
+            </button>
+            <button @click="shutdownGateway()" :disabled="serverRestarting" class="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold transition-colors flex items-center justify-center gap-2">
+              <i data-lucide="power" class="w-4 h-4"></i>
+              Matikan Gateway
+            </button>
+          </div>
+          <p x-show="serverRestarting" class="text-[11px] text-sky-700 leading-relaxed">Gateway sedang me-restart — menunggu server menjawab lagi (maks ~30 detik)…</p>
+          <div x-show="serverDown" class="p-2.5 rounded-xl bg-rose-50 border border-rose-200">
+            <p class="text-[11px] text-rose-800 leading-relaxed"><b>Gateway sudah mati.</b> Untuk menyalakan lagi, jalankan di Termux: <span class="font-mono font-bold">./loka_android.sh</span> dari folder Loka Muse, lalu buka <span class="font-mono">http://127.0.0.1:8088</span>.</p>
+          </div>
+        </div>
         <p class="text-[11px] text-slate-400 leading-relaxed">Backup Project (file project saja) tetap ada di baris chip bawah kolom chat dan di tiap baris project pada menu Pilih Project.</p>
       </div>
 
@@ -2292,6 +2318,9 @@
         updateChecking: false,
         updateCheckedAt: null,
         updateError: null,
+        // Server (tab Data & Backup): status restart / mati gateway.
+        serverRestarting: false,
+        serverDown: false,
         workflows: [],
         // Node-style workflow builder state
         workflowNodes: [],
@@ -3860,6 +3889,54 @@
             this.pushToast('success', 'Data dipulihkan', `${data.restored_files} file dipulihkan. Backup pengaman: ${data.safety_backup}. Halaman dimuat ulang...`);
             setTimeout(() => location.reload(), 1800);
           } catch(e) { this.pushToast('warning', 'Restore gagal', 'Tidak bisa terhubung ke backend.'); }
+        },
+
+        // Restart gateway (tab Data & Backup): konfirmasi dulu, lalu
+        // POST /api/server/restart. Setelah server menjawab ok, poll
+        // /api/status (endpoint terbuka, tanpa kunci) sampai server
+        // nyala lagi, maks ~30 detik. Server restart di tempat (PID
+        // tetap, kunci + data sama); bila tidak kembali, beri tahu.
+        async restartGateway() {
+          if (this.serverRestarting) return;
+          if (!confirm('Restart gateway Loka?\n\nServer berhenti sebentar lalu nyala lagi dengan kunci dan data yang sama. Chat yang sedang berjalan tidak hilang (tersimpan di disk).')) return;
+          this.serverRestarting = true;
+          this.serverDown = false;
+          this.pushToast('info', 'Me-restart gateway...', 'Menunggu server nyala lagi.');
+          try {
+            const res = await this.apiFetch('/api/server/restart', { method: 'POST', body: '{}' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) { this.serverRestarting = false; this.pushToast('warning', 'Restart gagal', data.error || 'Tidak bisa me-restart gateway.'); return; }
+            const t0 = Date.now();
+            let back = false;
+            while (Date.now() - t0 < 30000) {
+              await new Promise(r => setTimeout(r, 1000));
+              try {
+                const s = await fetch('/api/status');
+                if (s.ok) { back = true; break; }
+              } catch (e) { /* server belum nyala */ }
+            }
+            this.serverRestarting = false;
+            if (back) {
+              this.pushToast('success', 'Gateway nyala lagi', 'Restart berhasil — server sudah menjawab.');
+              this.loadLokaData();
+            } else {
+              this.pushToast('warning', 'Gateway belum kembali', 'Server tidak menjawab setelah 30 detik — cek Termux, apakah proses server masih jalan.');
+            }
+          } catch (e) { this.serverRestarting = false; this.pushToast('warning', 'Restart gagal', 'Tidak bisa terhubung ke backend.'); }
+        },
+
+        // Matikan gateway (tab Data & Backup): konfirmasi dulu (ini
+        // destruktif — Web UI tidak bisa dipakai sampai server
+        // dinyalakan lagi dari Termux), lalu POST /api/server/shutdown.
+        async shutdownGateway() {
+          if (!confirm('Matikan gateway Loka?\n\nServer berhenti dan Web UI tidak bisa dipakai lagi sampai server dinyalakan ulang dari Termux (jalankan loka_android.sh).')) return;
+          try {
+            const res = await this.apiFetch('/api/server/shutdown', { method: 'POST', body: '{}' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) { this.pushToast('warning', 'Gagal mematikan', data.error || 'Tidak bisa mematikan gateway.'); return; }
+            this.serverDown = true;
+            this.pushToast('warning', 'Gateway dimatikan', 'Server berhenti. Nyalakan lagi dari Termux: ./loka_android.sh');
+          } catch (e) { this.pushToast('warning', 'Gagal mematikan', 'Tidak bisa terhubung ke backend.'); }
         },
 
         // Submit & Jalankan Agent Alur Kerja

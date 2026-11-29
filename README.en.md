@@ -266,6 +266,25 @@ provider does not respond at all (e.g. a frozen router), Loka fails
 fast after ~10 seconds and moves to the next provider; a slow but
 responding provider still gets a 60-second read window.
 
+### Restart / Shut Down the Gateway
+
+Settings → Data & Backup → the **Server** card has two buttons (both
+ask for confirmation first):
+
+- **Restart Gateway** — the server stops briefly and comes back in
+  place (same PID, same key and data, chats are stored on disk). The
+  UI waits for the server to answer again (up to ~30 seconds) and then
+  shows "Gateway nyala lagi". If the server does not come back, check
+  Termux whether the process is still running.
+- **Shut Down Gateway** — the server stops completely; the Web UI
+  cannot be used until the server is started again. To start it again,
+  run in Termux from the Loka Muse folder: `./loka_android.sh`, then
+  open `http://127.0.0.1:8088`.
+
+Both actions use the `POST /api/server/restart` and
+`POST /api/server/shutdown` endpoints, which require the same
+`X-Loka-Key` as the other `/api` endpoints.
+
 ## Configuration
 
 | Setting | How | Notes |

@@ -261,6 +261,25 @@ provider tidak merespons sama sekali (mis. router beku), Loka gagal
 cepat ~10 detik lalu pindah ke provider berikutnya; provider lambat
 tapi merespons tetap diberi waktu baca 60 detik.
 
+### Restart / Matikan Gateway
+
+Pengaturan → Data & Backup → kartu **Server** punya dua tombol (keduanya
+minta konfirmasi dulu):
+
+- **Restart Gateway** — server berhenti sebentar lalu nyala lagi di
+  tempat (PID tetap, kunci dan data sama, chat tersimpan di disk). UI
+  menunggu server menjawab lagi (maks ~30 detik) lalu menampilkan
+  "Gateway nyala lagi". Bila server tidak kembali, cek Termux apakah
+  proses masih jalan.
+- **Matikan Gateway** — server berhenti total; Web UI tidak bisa dipakai
+  lagi sampai server dinyalakan ulang. Untuk menyalakan lagi, jalankan
+  di Termux dari folder Loka Muse: `./loka_android.sh`, lalu buka
+  `http://127.0.0.1:8088`.
+
+Kedua aksi memakai endpoint `POST /api/server/restart` dan
+`POST /api/server/shutdown` yang wajib pakai kunci `X-Loka-Key` yang
+sama seperti endpoint `/api` lain.
+
 ## Konfigurasi
 
 | Pengaturan | Cara | Keterangan |

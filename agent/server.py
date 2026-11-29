@@ -3,6 +3,7 @@
 Loka Muse — Multi-Provider AI Agent Server
 """
 import os
+import sys
 import re
 import hmac
 import json
@@ -328,6 +329,39 @@ def _provider_opener():
     dari req.timeout, read-timeout dari _SplitTimeout*Connection."""
     return urllib.request.build_opener(_SplitTimeoutHTTPHandler(),
                                        _SplitTimeoutHTTPSHandler())
+
+
+def _restart_server_later(delay=1.0):
+    """Restart proses server di tempat (os.execv) setelah jeda singkat.
+
+    Jeda memberi waktu respons JSON terkirim dulu. execv mengganti
+    proses di tempat: PID tetap (jadi trap wake-lock di loka_android.sh
+    tetap berlaku dan `wait` tidak putus), env (LOKA_API_KEY, LOKA_PORT)
+    ikut terbawa, dan soket listen lama tertutup otomatis saat exec
+    (socket non-inheritable) lalu di-bind ulang oleh proses baru.
+    Flag "-u" ditambahkan supaya stdout proses baru tidak ter-buffer
+    (tanpa ini, print start-up proses hasil restart tidak muncul di
+    log sampai buffer penuh — "-u" adalah flag interpreter, jadi
+    tidak ada di sys.argv dan tidak ikut terbawa otomatis).
+    """
+    def _do():
+        time.sleep(delay)
+        try:
+            argv = [sys.executable, "-u", os.path.abspath(sys.argv[0])] + sys.argv[1:]
+            os.execv(sys.executable, argv)
+        except Exception as e:
+            print(f"[server] restart gagal: {e}")
+            os._exit(1)
+    threading.Thread(target=_do, daemon=True).start()
+
+
+def _shutdown_server_later(delay=1.0):
+    """Hentikan proses server setelah jeda singkat (respons sempat
+    terkirim). os._exit menjamin proses benar-benar berhenti."""
+    def _do():
+        time.sleep(delay)
+        os._exit(0)
+    threading.Thread(target=_do, daemon=True).start()
 
 
 class GatewayHandler(BaseHTTPRequestHandler):
@@ -1746,6 +1780,22 @@ class GatewayHandler(BaseHTTPRequestHandler):
                             body.get("title", ""), body.get("excerpt", ""),
                             body.get("chat_id", ""), body.get("extra"))
             self._json({"ok": ok})
+        elif path == "/api/server/restart":
+            # POST /api/server/restart — restart gateway di tempat
+            # (os.execv): PID tetap, kunci + data sama. Auth sudah
+            # diperiksa di atas untuk semua /api/* (401 bila kunci salah).
+            # Respons dikirim dulu, restart jalan 1 detik kemudian dari
+            # thread supaya respons sempat terkirim.
+            self._json({"ok": True, "message": "Gateway me-restart."})
+            _restart_server_later()
+            return
+        elif path == "/api/server/shutdown":
+            # POST /api/server/shutdown — matikan gateway. Respons
+            # dikirim dulu, proses berhenti 1 detik kemudian; setelah
+            # itu port 8088 tertutup dan loka_android.sh selesai.
+            self._json({"ok": True, "message": "Gateway dimatikan."})
+            _shutdown_server_later()
+            return
         else:
             self._send_json({"error": "Not found"}, 404)
 
