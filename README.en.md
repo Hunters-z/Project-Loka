@@ -178,13 +178,11 @@ return `{"ok": true, "browser": "Chrome/..."}` — or in Termux,
 
 ### Skills
 
-Skills from `data/skills/*.md` files, read progressively. 5 built-in
+Skills from `data/skills/*.md` files, read progressively. 3 built-in
 skills:
 
 | Skill | Use | Function | Creator |
 |---|---|---|---|
-| `caveman` | `/caveman` | Short answers, no fluff | JuliusBrussee — [github.com/JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman) |
-| `ponytail` | `/ponytail` | Smallest possible code change | DietrichGebert — [github.com/DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) |
 | `coding` | automatic / `/coding` | Read + edit project files | Loka Muse |
 | `persona-agent` | `/persona-agent` | Building features: understand → read files → short plan → patch line by line → report + how to test | Loka Muse |
 | `workflow-digest` | automatic | How RSS digests + workflows work | Loka Muse |
@@ -204,6 +202,8 @@ Additional skills — their creators are listed in the Skill Library
 | `anti-slop` | miqdadbadjuber — [github.com/miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop) |
 | `humanizer` | blader — [github.com/blader/humanizer](https://github.com/blader/humanizer) |
 | `architecture-diagram-generator` | cocoon-ai — [github.com/cocoon-ai/architecture-diagram-generator](https://github.com/cocoon-ai/architecture-diagram-generator) |
+| `caveman` | JuliusBrussee — [github.com/JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman) |
+| `ponytail` | DietrichGebert — [github.com/DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) |
 
 - **Auto-skill**: the server detects intent from the message (build
   code → persona-agent + coding; short answer → caveman; etc.). An
