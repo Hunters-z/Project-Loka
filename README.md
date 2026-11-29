@@ -18,6 +18,7 @@ Web UI di `http://127.0.0.1:8088`.
 
 - [Persyaratan](#persyaratan)
 - [Cara instalasi](#cara-instalasi)
+- [Memperbarui Loka](#memperbarui-loka)
 - [Konfigurasi](#konfigurasi)
 - [Fitur](#fitur)
 - [Cara pakai](#cara-pakai)
@@ -152,6 +153,59 @@ mengembalikan `{"ok": true, "browser": "Chrome/..."}` — atau di Termux,
 **Batas:** tolak download, field password, dan URL lokal; maks 3 putaran,
 8 aksi per blok, 120 detik.
 
+## Memperbarui Loka
+
+### Memeriksa update
+
+Loka membandingkan `VERSION` lokal dengan file `VERSION` di root repo
+GitHub — repo diisi di Pengaturan → Data & Backup → kartu "Update
+Loka" (mis. `Hunters-z/Project-Loka`). Kalau ada versi baru, badge
+**"Update vX.Y.Z"** muncul di kiri atas; klik badge untuk membuka kartu
+update. Pengecekan ulang maks 1 jam sekali; tombol **"Cek Update"**
+memaksa cek baru. Tidak ada update otomatis — Loka tidak pernah
+mengunduh dan memasang update sendiri.
+
+### Update via git pull (disarankan)
+
+```bash
+cd Project-Loka
+git pull
+```
+
+Lalu restart server: hentikan server (Ctrl+C), lalu jalankan lagi
+dengan `LOKA_API_KEY` yang sama seperti saat instalasi:
+
+```bash
+LOKA_API_KEY='key-yang-sama' LOKA_PORT=8088 python3 agent/server.py
+```
+
+### Update via ZIP
+
+1. Unduh ZIP terbaru dari https://github.com/Hunters-z/Project-Loka.
+2. Ekstrak, lalu timpa file Loka yang lama — KECUALI direktori `data/`.
+3. Pertahankan `data/` supaya tidak ada yang hilang:
+   `data/providers.json` (provider + API key), `data/memory/`,
+   `data/workflow/`, `data/plugins.json`. API key server
+   (`LOKA_API_KEY`) tidak ada di file — dia ada di perintah jalankan.
+4. Restart server seperti di atas.
+
+### Termux
+
+Sama seperti git pull di atas; untuk restart, hentikan server (Ctrl+C
+di Termux) lalu jalankan lagi perintah yang sama.
+
+### Verifikasi
+
+Footer Web UI menampilkan versi baru ("Loka Muse vX.Y.Z …") dan badge
+update hilang setelah cek ulang.
+
+### Catatan
+
+Rilis perbaikan UI terbaru ini tetap versi 1.1.0, jadi badge update
+TIDAK muncul untuknya — update kali ini manual via `git pull`. Mulai
+rilis berikutnya yang menaikkan nomor versi, badge akan muncul seperti
+biasa.
+
 ## Konfigurasi
 
 | Pengaturan | Cara | Keterangan |
@@ -281,7 +335,7 @@ Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai 
   tidak ada update (atau repo belum diisi), badge tidak tampil.
   Cek ulang maks 1 jam sekali; tombol "Cek Update" memaksa cek baru.
   Update masih manual: unduh paket baru dari GitHub, ganti file,
-  lalu restart server.
+  lalu restart server. Lihat [Memperbarui Loka](#memperbarui-loka).
 
 ### Backup & Restore
 

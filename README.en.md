@@ -18,6 +18,7 @@ Web UI at `http://127.0.0.1:8088`.
 
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [Updating Loka](#updating-loka)
 - [Configuration](#configuration)
 - [Features](#features)
 - [How to use](#how-to-use)
@@ -152,6 +153,60 @@ return `{"ok": true, "browser": "Chrome/..."}` — or in Termux,
 
 **Limits:** blocks downloads, password fields, and local URLs; at most
 3 rounds, 8 actions per block, 120 seconds.
+
+## Updating Loka
+
+### Checking for updates
+
+Loka compares the local `VERSION` with the `VERSION` file at the root
+of the GitHub repo — set the repo in Settings → Data & Backup → the
+"Update Loka" card (e.g. `Hunters-z/Project-Loka`). When a new version
+exists, an **"Update vX.Y.Z"** badge appears at the top left; click it
+to open the update card. Re-checked at most once an hour; the
+**"Check Update"** button forces a fresh check. There are no automatic
+updates — Loka never downloads and installs an update by itself.
+
+### Update with git pull (recommended)
+
+```bash
+cd Project-Loka
+git pull
+```
+
+Then restart the server: stop it (Ctrl+C), then start it again with
+the same `LOKA_API_KEY` as during installation:
+
+```bash
+LOKA_API_KEY='<same-key>' LOKA_PORT=8088 python3 agent/server.py
+```
+
+### Update with the ZIP
+
+1. Download the latest ZIP from https://github.com/Hunters-z/Project-Loka.
+2. Extract it, then overwrite your old Loka files — EXCEPT the `data/`
+   directory.
+3. Keep `data/` so nothing is lost: `data/providers.json` (providers +
+   API keys), `data/memory/`, `data/workflow/`, `data/plugins.json`.
+   The server API key (`LOKA_API_KEY`) is not in a file — it lives in
+   the start command.
+4. Restart the server as above.
+
+### Termux
+
+Same git pull as above; to restart, stop the server (Ctrl+C in Termux)
+and run the same start command again.
+
+### Verify
+
+The Web UI footer shows the new version ("Loka Muse vX.Y.Z …") and
+the update badge is gone after a fresh check.
+
+### Note
+
+The latest UI-fix release is still version 1.1.0, so the update badge
+does NOT appear for it — update manually with `git pull` this time.
+From the next release that raises the version number, the badge will
+appear as usual.
 
 ## Configuration
 
@@ -289,6 +344,7 @@ Additional skills — their creators are listed in the Skill Library
   stays hidden. Re-checked at most once an hour; the "Check Update"
   button forces a fresh check. Updates are still manual: download the
   new package from GitHub, replace the files, then restart the server.
+  See [Updating Loka](#updating-loka).
 
 ### Backup & Restore
 
