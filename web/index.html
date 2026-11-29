@@ -186,7 +186,7 @@
   <!-- ========================================================= -->
   <div 
     class="flex-1 min-h-0 flex w-full h-full overflow-hidden relative transition-all duration-300"
-    :class="viewportMode === 'mobile' ? 'max-w-[420px] mx-auto my-2.5 rounded-[30px] border-[5px] border-slate-800 shadow-2xl h-[calc(100dvh-20px)] max-h-[820px]' : 'w-full h-full'"
+    :class="viewportMode === 'mobile' && viewportWidth >= 1024 ? 'max-w-[420px] mx-auto my-2.5 rounded-[30px] border-[5px] border-slate-800 shadow-2xl h-[calc(100dvh-20px)] max-h-[820px]' : 'w-full h-full'"
   >
 
     <!-- ========================================================= -->
@@ -318,9 +318,14 @@
 
           <div class="space-y-1 overflow-y-auto pr-0.5 flex-1">
             <template x-for="session in filteredSessions" :key="session.id">
-              <button 
-                @click="selectSession(session.id)" 
-                class="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left text-xs transition-all"
+              <!-- PERBAIKAN 2026-11-29: tiap sesi biasa punya tombol hapus
+                   (dulu tidak ada cara menghapus sesi dari UI sama sekali —
+                   sesi "tes" dsb. tidak bisa dibuang). Sesi khusus
+                   Telegram/Workflow tidak bisa dihapus: keduanya dibangun
+                   ulang dari server tiap sinkronisasi. -->
+              <div
+                @click="selectSession(session.id)"
+                class="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left text-xs transition-all cursor-pointer"
                 :class="session.id === activeSessionId ? 'bg-blue-50/90 text-blue-800 font-semibold border border-blue-100' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'"
               >
                 <span class="truncate pr-2" x-text="session.title"></span>
@@ -332,8 +337,16 @@
                     </span>
                   </template>
                   <span class="text-[10px] font-mono text-slate-400" x-text="session.time"></span>
+                  <button
+                    x-show="session.id !== 'telegram' && session.id !== 'workflow'"
+                    @click.stop="deleteSession(session.id)"
+                    class="p-1 rounded-md text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                    title="Hapus sesi ini"
+                  >
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  </button>
                 </span>
-              </button>
+              </div>
             </template>
           </div>
         </div>
@@ -1571,7 +1584,7 @@
               </div>
           </div>
         </template>
-        <p x-show="pluginCatalog" class="text-[11px] text-slate-400 leading-relaxed">Katalog: <span class="font-mono" x-text="pluginCatalog.repo || 'belum diisi (isi repo di Pengaturan → Data & Backup)'"></span><span x-show="pluginCatalog.fetched_at"> · diperbarui <span x-text="pluginCatalog.fetched_at"></span></span><span x-show="pluginCatalog.error"> · <span class="text-rose-500" x-text="pluginCatalog.error"></span></span></p>
+        <p x-show="pluginCatalog" class="text-[11px] text-slate-400 leading-relaxed">Katalog: <span class="font-mono" x-text="(pluginCatalog || {}).repo || 'belum diisi (isi repo di Pengaturan → Data & Backup)'"></span><span x-show="pluginCatalog && pluginCatalog.fetched_at"> · diperbarui <span x-text="(pluginCatalog || {}).fetched_at"></span></span><span x-show="pluginCatalog && pluginCatalog.error"> · <span class="text-rose-500" x-text="(pluginCatalog || {}).error"></span></span></p>
         <p class="text-[11px] text-slate-400 leading-relaxed">Plugin yang belum dipasang tidak punya fungsi sama sekali — skill dan endpoint-nya tidak dimuat oleh server. Plugin jarak jauh diunduh dari repo GitHub dan kodenya berjalan dengan hak penuh Loka — pasang hanya dari sumber yang dipercaya. Copot kapan saja (file unduhan tetap tersimpan di project).</p>
       </div>
     </div>
@@ -1822,6 +1835,14 @@
               <button @click="testApiConnection(newProvider)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0">Tes API</button>
               <button @click="addCustomProvider()" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0">+ Tambah</button>
             </div>
+            <!-- PERBAIKAN 2026-11-29: hasil tes form tambah provider juga
+                 menetap di layar (dulu hanya toast 4 detik). -->
+            <div x-show="newProviderTest" class="rounded-lg px-2.5 py-2 text-[11px] leading-relaxed"
+              :class="newProviderTest && newProviderTest.status === 'ok' ? 'bg-emerald-50 border border-emerald-200 text-emerald-900' : (newProviderTest && newProviderTest.status === 'testing' ? 'bg-blue-50 border border-blue-200 text-blue-900' : 'bg-rose-50 border border-rose-200 text-rose-900')">
+              <span class="font-bold" x-text="newProviderTest && newProviderTest.status === 'ok' ? '✓ Berhasil' : (newProviderTest && newProviderTest.status === 'testing' ? '… Menguji…' : '✗ Gagal')"></span>
+              <span x-text="newProviderTest ? newProviderTest.message : ''"></span>
+              <span x-show="newProviderTest && newProviderTest.reply" class="block mt-0.5 font-mono text-[10px] opacity-80" x-text="'Jawaban model: “' + (newProviderTest ? newProviderTest.reply : '') + '”'"></span>
+            </div>
           </div>
 
           <!-- Empty State -->
@@ -1838,14 +1859,25 @@
                 </div>
                 <div class="flex items-center gap-1.5">
                   <button @click="testApiConnection(prov)" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold transition-colors">Tes API</button>
-                  <button @click="removeProvider(prov.id)" class="p-1.5 rounded-lg text-rose-400 hover:text-rose-600 hover:bg-rose-50 transition-colors" title="Hapus Provider">
-                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  <!-- PERBAIKAN 2026-11-29: tombol hapus berlabel jelas
+                       (dulu hanya ikon tempat sampah kecil). -->
+                  <button @click="removeProvider(prov.id)" class="px-2 py-1 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 border border-rose-200 text-[11px] font-semibold transition-colors flex items-center gap-1" title="Hapus Provider">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i><span>Hapus</span>
                   </button>
                 </div>
               </div>
               <div class="flex items-center gap-2">
                 <input type="password" x-model="prov.apiKey" placeholder="Masukkan API Key..." class="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-700 focus:outline-none focus:border-blue-500">
                 <span class="text-[10px] text-emerald-600 font-semibold" x-show="prov.latency">✓ API Terhubung</span>
+              </div>
+              <!-- PERBAIKAN 2026-11-29: status tes API yang MENETAP di
+                   baris provider (dulu hanya toast 4 detik, lalu hilang
+                   tanpa jejak — pengguna tidak tahu berhasil atau tidak). -->
+              <div x-show="prov.testStatus" class="rounded-lg px-2.5 py-2 text-[11px] leading-relaxed"
+                :class="prov.testStatus === 'ok' ? 'bg-emerald-50 border border-emerald-200 text-emerald-900' : (prov.testStatus === 'testing' ? 'bg-blue-50 border border-blue-200 text-blue-900' : 'bg-rose-50 border border-rose-200 text-rose-900')">
+                <span class="font-bold" x-text="prov.testStatus === 'ok' ? '✓ Berhasil' : (prov.testStatus === 'testing' ? '… Menguji…' : '✗ Gagal')"></span>
+                <span x-text="prov.testMessage"></span>
+                <span x-show="prov.testReply" class="block mt-0.5 font-mono text-[10px] opacity-80" x-text="'Jawaban model: “' + prov.testReply + '”'"></span>
               </div>
             </div>
           </template>
@@ -2175,6 +2207,9 @@
       return {
         // Layout & Navigation State
         viewportMode: 'desktop',
+        // Lebar viewport nyata (px) — dipakai untuk memastikan bingkai
+        // pratinjau mobile TIDAK PERNAH muncul di layar sempit (HP).
+        viewportWidth: (typeof window !== 'undefined' ? window.innerWidth : 1024),
         sidebarCollapsed: false,
         mobileLeftOpen: false,
         mobileRightOpen: false,
@@ -2221,6 +2256,10 @@
         newSkillLink: '',
         newSkill: { name: '', slug: '', description: '' },
         newProvider: { name: '', model: '', endpoint: '', apiKey: '' },
+        // Hasil tes terakhir untuk form tambah provider (null = belum dites).
+        // PERBAIKAN 2026-11-29: hasil tes harus menetap di layar, bukan
+        // cuma toast 4 detik yang hilang.
+        newProviderTest: null,
 
         // Projects — dipilih dari tombol bawah sidebar; project aktif
         // dikirim sebagai project_id di /api/chat.
@@ -2359,8 +2398,14 @@
         // resize listener, tapi TIDAK PERNAH didefinisikan di repo asli
         // initApp() mati di baris pertama, loadLokaData()
         // tidak pernah jalan, Workflow + provider tidak pernah muncul.
+        // PERBAIKAN 2026-11-29: bingkai pratinjau mobile (max-width 420px +
+        // border tebal) HANYA untuk pratinjau di layar lebar. Di HP asli
+        // (layar sempit) aplikasi HARUS tampil penuh — deteksi lama
+        // mengembalikan 'mobile' saat innerWidth < 1024 sehingga Loka
+        // di HP terjebak di dalam bingkai palsu dan tidak bisa kembali
+        // ke desktop (tombol Desktop/Mobile hanya tampil di layar xl).
         detectViewport() {
-          return window.innerWidth < 1024 ? 'mobile' : 'desktop';
+          return 'desktop';
         },
 
         initApp() {
@@ -2377,14 +2422,15 @@
           this.$watch('pendingAttachments', () => this.$nextTick(() => lucide.createIcons()));
           this.$watch('toasts', () => this.$nextTick(() => lucide.createIcons()));
           window.addEventListener('resize', () => {
-            const m = this.detectViewport();
-            if (this.viewportMode !== m) {
-              this.viewportMode = m;
-              this.mobileLeftOpen = false;
-              this.mobileRightOpen = false;
-              this.desktopInspectorOpen = (m === 'desktop');
-              this.$nextTick(() => lucide.createIcons());
-            }
+            // PERBAIKAN 2026-11-29: resize TIDAK BOLEH lagi mengubah
+            // viewportMode sendiri (dulu: layar < 1024px otomatis
+            // memaksa mode 'mobile' = bingkai palsu). Mode hanya berubah
+            // lewat tombol Desktop/Mobile (pratinjau, layar lebar saja).
+            this.viewportWidth = window.innerWidth;
+            this.mobileLeftOpen = false;
+            this.mobileRightOpen = false;
+            this.desktopInspectorOpen = (window.innerWidth >= 1024);
+            this.$nextTick(() => lucide.createIcons());
           });
           // Autosave state every 2 seconds (dipasang sekali di initApp)
           
@@ -2500,7 +2546,10 @@
                   latency: p.latency,
                   endpoint: p.endpoint || p.base_url || '',
                   model: p.model || 'gpt-4o',
-                  apiKey: p.api_key || p.apiKey || ''
+                  apiKey: p.api_key || p.apiKey || '',
+                  testStatus: null,
+                  testMessage: '',
+                  testReply: ''
                 }));
                 this.pushToast('success', 'API Provider Terhubung', `${provData.providers.length} provider dimuat dari Loka backend.`);
               }
@@ -3132,10 +3181,26 @@
         // Multi-Sumber AI & Auto-Failover Logic
         
         async testApiConnection(prov) {
+          // PERBAIKAN 2026-11-29: hasil tes ditulis ke status MENETAP
+          // di baris/form provider (prov.testStatus / newProviderTest),
+          // bukan cuma toast yang hilang setelah 4 detik. Toast tetap
+          // ada sebagai pemberitahuan tambahan.
+          const isNew = prov === this.newProvider;
+          const setStatus = (status, message, reply) => {
+            if (isNew) {
+              this.newProviderTest = { status, message, reply: reply || '' };
+            } else {
+              prov.testStatus = status;
+              prov.testMessage = message;
+              prov.testReply = reply || '';
+            }
+          };
           if (!prov.endpoint || !prov.apiKey) {
+            setStatus('error', 'Endpoint URL dan API Key wajib diisi.', '');
             this.pushToast('warning', 'Validasi Gagal', 'Endpoint URL dan API Key wajib diisi.');
             return;
           }
+          setStatus('testing', 'Menghubungkan ke ' + (prov.name || 'provider') + '...', '');
           this.pushToast('info', 'Menguji Koneksi...', `Menghubungkan ke ${prov.name}...`);
           try {
             const start = performance.now();
@@ -3148,12 +3213,15 @@
             const data = await res.json();
             if (res.ok && data.success) {
               prov.latency = elapsed;
+              setStatus('ok', `${prov.name} merespons dalam ${elapsed}ms.`, data.reply || '');
               this.pushToast('success', 'Koneksi API Terhubung', `${prov.name} merespons dalam ${prov.latency}ms.`);
             } else {
+              setStatus('error', data.error || 'Endpoint atau API Key tidak valid.', '');
               this.pushToast('warning', 'Gagal Terhubung', data.error || 'Endpoint atau API Key tidak valid.');
             }
           } catch(e) {
             // Backend tidak bisa dihubungi — laporkan gagal, jangan pura-pura sukses.
+            setStatus('error', 'Tidak bisa menghubungi backend Loka. Periksa server berjalan dan API key benar.', '');
             this.pushToast('warning', 'Gagal Terhubung', 'Tidak bisa menghubungi backend Loka. Periksa server berjalan dan API key benar.');
           }
         },
@@ -3409,27 +3477,77 @@
             latency: 0,
             endpoint: this.newProvider.endpoint || 'https://api.openai.com/v1',
             model: this.newProvider.model || 'gpt-4o',
-            apiKey: this.newProvider.apiKey
+            apiKey: this.newProvider.apiKey,
+            testStatus: null,
+            testMessage: '',
+            testReply: ''
           });
           if (!this.activeProviderId) this.activeProviderId = id;
           this.newProvider = { name: '', model: '', endpoint: '', apiKey: '' };
           this.pushToast('success', 'Provider Ditambahkan', 'API Key berhasil disimpan.');
         },
+        // Muat ulang daftar provider dari backend (/api/providers).
+        // Backend adalah sumber kebenaran — dipakai setelah hapus agar
+        // provider yang gagal terhapus di server tidak "hidup lagi".
+        async reloadProviders() {
+          try {
+            const provRes = await fetch('/api/providers', { headers: this.apiHeaders() });
+            if (!provRes.ok) return false;
+            const provData = await provRes.json();
+            this.providers = (provData.providers || []).map((p, idx) => ({
+              id: p.id || ('prov-' + idx),
+              name: p.name || 'Sumber AI ' + (idx+1),
+              short: p.short || p.name?.substring(0, 2).toUpperCase() || 'P',
+              badgeBg: p.badgeBg || 'bg-blue-600',
+              priority: p.priority || (idx+1),
+              latency: p.latency,
+              endpoint: p.endpoint || p.base_url || '',
+              model: p.model || 'gpt-4o',
+              apiKey: p.api_key || '',
+              testStatus: null,
+              testMessage: '',
+              testReply: ''
+            }));
+            return true;
+          } catch (e) { return false; }
+        },
         async removeProvider(id) {
           const prov = this.providers.find(p => p.id === id);
-          // Hapus juga di backend, kalau tidak provider "terhapus" tetap
-          // aktif di /api/chat.
+          if (!prov) return;
+          if (!confirm('Hapus provider "' + prov.name + '"? API key-nya ikut terhapus dari server.')) return;
+          // PERBAIKAN 2026-11-29: hapus lama menelan semua kegagalan
+          // (tidak mengecek respons server, tidak menyimpan state) lalu
+          // loadLokaData memuat ulang daftar dari backend — provider
+          // yang gagal terhapus di server "hidup lagi" tiap refresh,
+          // sehingga tampak "tidak bisa dihapus". Sekarang: hapus di
+          // backend, muat ulang daftar dari server, dan hanya anggap
+          // berhasil kalau provider itu benar-benar hilang dari server.
+          let res;
           try {
-            await fetch('/api/providers/delete', {
+            res = await fetch('/api/providers/delete', {
               method: 'POST', headers: this.apiHeaders(),
-              body: JSON.stringify({ id })
+              body: JSON.stringify({ id, name: prov.name, endpoint: prov.endpoint })
             });
-          } catch (e) { /* tetap hapus lokal */ }
-          this.providers = this.providers.filter(p => p.id !== id);
-          if (this.activeProviderId === id && this.providers.length > 0) {
-            this.activeProviderId = this.providers[0].id;
+          } catch (e) {
+            this.pushToast('warning', 'Gagal Menghapus Provider', 'Tidak bisa menghubungi backend Loka. Provider tidak dihapus.');
+            return;
           }
-          if (prov) this.pushToast('info', 'Provider Dihapus', `${prov.name} telah dihapus.`);
+          let data = {};
+          try { data = await res.json(); } catch (e) { /* abaikan */ }
+          if (!res.ok) {
+            this.pushToast('warning', 'Gagal Menghapus Provider', (data && data.error) || ('Server menolak (HTTP ' + res.status + '). Provider tidak dihapus.'));
+            return;
+          }
+          await this.reloadProviders();
+          if (this.providers.some(p => p.id === id)) {
+            this.pushToast('warning', 'Gagal Menghapus Provider', 'Server masih menyimpan provider ini. Coba lagi, atau periksa data/providers.json di server.');
+            return;
+          }
+          if (this.activeProviderId === id) {
+            this.activeProviderId = this.providers.length > 0 ? this.providers[0].id : '';
+          }
+          this.saveLokaState();
+          this.pushToast('info', 'Provider Dihapus', prov.name + ' telah dihapus dari server.');
         },
         selectProvider(id) {
           const target = this.providers.find(p => p.id === id);
@@ -4188,6 +4306,14 @@ def verified_agent_output():
         },
 
         setViewport(mode) {
+          // Pratinjau bingkai mobile hanya masuk akal di layar lebar.
+          // Di layar sempit (HP) tolak — kalau tidak, pengguna terjebak
+          // di dalam bingkai tanpa bisa kembali (tombol pengalih hanya
+          // tampil di layar xl).
+          if (mode === 'mobile' && window.innerWidth < 1024) {
+            this.pushToast('warning', 'Pratinjau Mobile', 'Pratinjau bingkai mobile hanya tersedia di layar lebar (desktop). Di HP, Loka sudah tampil penuh.');
+            return;
+          }
           this.viewportMode = mode;
           this.mobileLeftOpen = false;
           this.mobileRightOpen = false;
@@ -4215,6 +4341,31 @@ def verified_agent_output():
           this.activeSessionId = id;
           this.messages = this.sessions.find(s => s.id === id)?.messages || [];
           this.mobileLeftOpen = false;
+        },
+
+        // PERBAIKAN 2026-11-29: hapus sesi chat. Sebelumnya UI tidak
+        // punya cara apa pun untuk menghapus sesi (sesi "tes" dsb.
+        // tidak bisa dibuang). Sesi khusus Telegram/Workflow tidak
+        // bisa dihapus — keduanya dibangun ulang dari server.
+        deleteSession(id) {
+          if (id === 'telegram' || id === 'workflow') return;
+          const sess = this.sessions.find(s => s.id === id);
+          if (!sess) return;
+          if (!confirm('Hapus sesi "' + sess.title + '" beserta semua pesannya?')) return;
+          this.sessions = this.sessions.filter(s => s.id !== id);
+          if (this.activeSessionId === id) {
+            if (this.sessions.length > 0) {
+              this.activeSessionId = this.sessions[0].id;
+              this.messages = this.sessions[0].messages || [];
+            } else {
+              const newId = 'ses-' + Date.now();
+              this.sessions.unshift({ id: newId, title: 'Sesi Baru', time: 'Baru saja', messages: [] });
+              this.activeSessionId = newId;
+              this.messages = [];
+            }
+          }
+          this.saveLokaState();
+          this.pushToast('info', 'Sesi Dihapus', '"' + sess.title + '" telah dihapus.');
         },
 
         copyArtifact() {

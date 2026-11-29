@@ -261,6 +261,25 @@ def _validate_provider_endpoint(endpoint):
             raise ValueError(f"endpoint resolve ke IP tidak diizinkan: {host} -> {ip}")
 
 
+def _extract_test_reply(raw, gemini=False):
+    """Cuplikan jawaban model dari respons /api/test-provider (maks
+    200 karakter) — bukti nyata tes berhasil untuk UI. Gagal parse
+    (bukan JSON / bentuk lain) mengembalikan string kosong, bukan error."""
+    try:
+        data = json.loads(raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else raw)
+        if gemini:
+            cands = data.get("candidates") or []
+            parts = (cands[0].get("content") or {}).get("parts") or []
+            text = (parts[0].get("text") or "") if parts else ""
+        else:
+            choices = data.get("choices") or []
+            text = ((choices[0].get("message") or {}).get("content") or "") if choices else ""
+        text = " ".join(str(text).split())
+        return text[:200]
+    except Exception:
+        return ""
+
+
 class GatewayHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -692,13 +711,17 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 self._json({"success": False, "error": str(e)})
                 return
 
+            # PERBAIKAN 2026-11-29: (1) endpoint Gemini OpenAI-compatible
+            # (.../v1beta/openai, sesuai README) JANGAN diarahkan ke
+            # :generateContent — URL itu tidak ada di bawah /openai dan tes
+            # selalu 404 walau key valid. generateContent hanya untuk
+            # endpoint Gemini native (tanpa /openai). (2) Kembalikan
+            # cuplikan jawaban model ("reply") supaya UI bisa menampilkan
+            # bukti tes berhasil, bukan cuma "success: true".
+            is_gemini_native = ("generativelanguage.googleapis.com" in endpoint
+                                and "/openai" not in endpoint)
             try:
-                # imports moved to top-level; use json and urllib directly
-                
-                # If endpoint is openai compatible
-                req_url = f"{endpoint}/chat/completions" if "chat/completions" not in endpoint else endpoint
-                # For Gemini, use generateContent API instead
-                if "generativelanguage.googleapis.com" in endpoint:
+                if is_gemini_native:
                     req_url = f"{endpoint}/models/{model or 'gemini-2.0-flash'}:generateContent?key={api_key}"
                     req_data = {
                         "contents": [{"role": "user", "parts": [{"text": "ping"}]}]
@@ -712,9 +735,12 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     start_t = time.time()
                     with urllib.request.urlopen(req, timeout=8) as resp:
                         elapsed = int((time.time() - start_t) * 1000)
-                        self._json({"success": True, "latency": elapsed})
+                        reply = _extract_test_reply(resp.read(), gemini=True)
+                        self._json({"success": True, "latency": elapsed, "reply": reply, "model": model})
                         return
                 else:
+                    # OpenAI-compatible (termasuk Gemini via /v1beta/openai)
+                    req_url = f"{endpoint}/chat/completions" if "chat/completions" not in endpoint else endpoint
                     req_data = {
                         "model": model,
                         "messages": [{"role": "user", "content": "ping"}],
@@ -732,7 +758,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     start_t = time.time()
                     with urllib.request.urlopen(req, timeout=8) as resp:
                         elapsed = int((time.time() - start_t) * 1000)
-                        self._json({"success": True, "latency": elapsed})
+                        reply = _extract_test_reply(resp.read(), gemini=False)
+                        self._json({"success": True, "latency": elapsed, "reply": reply, "model": model})
                         return
             except Exception as e:
                 err_str = str(e)
@@ -1289,8 +1316,17 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._json({"ok": True, "provider": p})
         elif path == "/api/providers/delete":
             from providers_api import delete_provider
-            p = delete_provider(body.get("id"))
-            self._json({"ok": True, "providers": p})
+            # PERBAIKAN 2026-11-29: kembalikan apakah benar-benar terhapus
+            # (ok: false + error kalau tidak ada yang cocok) — UI lama
+            # selalu mengembalikan ok: true sehingga hapus yang gagal
+            # di server tetap tampak berhasil di layar.
+            remaining, deleted = delete_provider(
+                body.get("id"), body.get("name"),
+                body.get("endpoint") or body.get("base_url"))
+            if deleted:
+                self._json({"ok": True, "providers": remaining})
+            else:
+                self._json({"ok": False, "error": "Provider tidak ditemukan di server.", "providers": remaining})
         elif path == "/api/providers/priority":
             # Simpan urutan prioritas provider (dipakai ranking /api/chat).
             from providers_api import read_providers, save_providers

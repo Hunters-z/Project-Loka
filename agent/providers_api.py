@@ -77,8 +77,24 @@ def add_provider(name, endpoint, api_key="", model="default", priority=0):
     return providers[-1]
 
 
-def delete_provider(pid):
+def delete_provider(pid, name=None, endpoint=None):
+    """Hapus provider berdasarkan id. Mengembalikan (sisa, terhapus).
+
+    PERBAIKAN 2026-11-29: kalau tidak ada yang cocok berdasarkan id,
+    coba cocokkan berdasarkan nama + endpoint — entri lama tanpa id
+    (atau id sintetis 'prov-<idx>' yang dibuat UI saat memuat) tidak
+    bisa dihapus lewat id saja, sehingga provider "hidup lagi" tiap
+    refresh walau UI sudah menampilkan "Provider Dihapus".
+    """
     providers = read_providers()
-    providers = [p for p in providers if p.get("id") != pid]
-    save_providers(providers)
-    return providers
+    remaining = [p for p in providers if p.get("id") != pid]
+    deleted = len(remaining) != len(providers)
+    if not deleted and name:
+        remaining = [p for p in providers
+                     if not (p.get("name") == name
+                             and (p.get("endpoint") == endpoint
+                                  or p.get("base_url") == endpoint))]
+        deleted = len(remaining) != len(providers)
+    if deleted:
+        save_providers(remaining)
+    return remaining, deleted
