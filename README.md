@@ -187,7 +187,11 @@ LOKA_API_KEY='key-yang-sama' LOKA_PORT=8088 python3 agent/server.py
 ### Termux
 
 Sama seperti git pull di atas; untuk restart, hentikan server (Ctrl+C
-di Termux) lalu jalankan lagi perintah yang sama.
+di Termux) lalu jalankan lagi lewat script (supaya wake lock aktif):
+
+```bash
+LOKA_API_KEY='key-yang-sama' bash loka_android.sh
+```
 
 ### Verifikasi
 

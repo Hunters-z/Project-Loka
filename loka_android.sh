@@ -4,7 +4,10 @@
 
 set -e
 
-LOKA_DIR="$HOME/android-offline-agent/loka-gateway"
+# Folder Loka = folder tempat script ini berada (repo Project-Loka),
+# supaya jalan di mana pun repo di-clone — bukan path lama
+# (~/android-offline-agent/loka-gateway) yang sudah tidak ada lagi.
+LOKA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 # --- Wake lock (Termux) ---
 # Mencegah Android membekukan Termux saat di latar belakang (Doze /
@@ -35,7 +38,10 @@ pasang_wake_lock() {
             echo "[LOKA] Peringatan: gagal memasang wake lock, server tetap dijalankan tanpa wake lock."
         fi
     else
-        echo "[LOKA] Peringatan: termux-wake-lock tidak ditemukan (bukan Termux?), server dijalankan tanpa wake lock."
+        echo "[LOKA] ⚠️  PERINGATAN BESAR: termux-wake-lock TIDAK DITEMUKAN — server akan DIBEKUKAN Android saat Termux di latar belakang,"
+        echo "[LOKA]    dan Web UI tidak akan update sampai Termux dibuka lagi."
+        echo "[LOKA]    Pasang dulu: pkg install termux-api"
+        echo "[LOKA]    lalu hentikan server ini (Ctrl+C) dan jalankan lagi script ini."
     fi
 }
 

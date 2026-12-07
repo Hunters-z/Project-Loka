@@ -11,3 +11,8 @@ node_modules/
 *.log
 tmp/
 temp/
+
+# Data runtime HP (chat + memori sesi) — jangan pernah masuk repo,
+# supaya git pull di HP tidak pernah bentrok dengan data lokal.
+data/memory/session.json
+data/messages.json
