@@ -1,6 +1,6 @@
 # Loka Muse — Lightweight AI Agent (Python Stdlib)
 
-**Version 1.1.0** (28 November 2026).
+**Version 1.2.0** (7 December 2026).
 
 > Versi Bahasa Indonesia: [README.md](README.md)
 
@@ -10,9 +10,6 @@ forwards chats to OpenAI-compatible provider APIs — directly to
 Groq, OpenRouter, Gemini, DeepSeek, and similar, or via 9router-nano
 (optional, for multi-provider). All settings are done through the
 Web UI at `http://127.0.0.1:8088`.
-
-> Built from an open-source base that has been fixed and developed
-> further.
 
 ## Table of contents
 
@@ -49,22 +46,16 @@ cd Project-Loka
 Or download the ZIP from https://github.com/Hunters-z/Project-Loka
 and extract it.
 
-### 2. Requirements
-
-- Python 3 (stdlib only, no `pip install`).
-- An OpenAI-compatible provider API (direct, or via 9router-nano —
-  see the optional section below).
-
-### 3. Create an API key (once only)
+### 2. Create an API key (once only)
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(24))"
 ```
 
-### 4. Start the server
+### 3. Start the server
 
 ```bash
-LOKA_API_KEY='<key-from-step-3>' LOKA_PORT=8088 python3 agent/server.py
+LOKA_API_KEY='<key-from-step-2>' LOKA_PORT=8088 python3 agent/server.py
 ```
 
 The server only listens on `127.0.0.1:8088` — access from outside
@@ -77,11 +68,11 @@ needs an SSH tunnel or your own reverse proxy.
 > running in the background (it installs a wake lock automatically) —
 > see "Troubleshooting" below.
 
-### 5. Open the Web UI
+### 4. Open the Web UI
 
 Open `http://127.0.0.1:8088` and enter the same key when asked.
 
-### 6. Add providers directly
+### 5. Add providers directly
 
 Add providers in the Web UI (or in `data/providers.json`):
 
@@ -99,7 +90,7 @@ automatically if one fails (including 429/quota).
 
 9router-nano is an OPTIONAL extra router — useful if you want to
 route many providers through a single endpoint. Loka works fine
-without nano (step 6 above is enough).
+without nano (step 5 above is enough).
 
 To download, build, and run nano, follow the Quick start in its
 repo: https://github.com/Hunters-z/9Router-nano (build needs
@@ -207,10 +198,10 @@ the update badge is gone after a fresh check.
 
 ### Note
 
-The latest UI-fix release is still version 1.1.0, so the update badge
-does NOT appear for it — update manually with `git pull` this time.
-From the next release that raises the version number, the badge will
-appear as usual.
+Changes since 1.1.0 (workflow v2, /gambar + /video + /suara, new
+chips, audit fixes, ADB connector `/buka`, ADB became an
+uninstallable plugin, `adb` whitelist) are now released as version 1.2.0, so the update badge
+DOES appear for 1.1.0 users — update with `git pull` as usual.
 
 ## Troubleshooting
 
@@ -258,9 +249,9 @@ Measured: Loka itself adds only ~5 ms per chat — the time is spent
 on the network/provider side (internet to Gemini, or the 9router-nano
 hop if you use one). Make sure the server is not being frozen by
 Android (see above) and that the provider actually responds; the
-"Test API" button in provider settings shows the provider's real
+"Tes API" button in provider settings shows the provider's real
 latency. The native Gemini endpoint (`.../v1beta` without `/openai`)
-now works in chat just like in the Test API (it used to 404 — fixed);
+now works in chat just like in the Tes API (it used to 404 — fixed);
 the OpenAI-compatible endpoint `.../v1beta/openai` still works. If a
 provider does not respond at all (e.g. a frozen router), Loka fails
 fast after ~10 seconds and moves to the next provider; a slow but
@@ -308,19 +299,33 @@ Both actions use the `POST /api/server/restart` and
 - Execution modes: **Chat** (one answer, no tools), **Research**
   (web tools only), **Autonomous** (full loop, all tools).
 
+### Interface Language (Indonesian / English)
+
+- Switch language in **Settings → Agent Behavior & Reasoning → Interface
+  Language** ("ID" / "EN" buttons) — instantly, without a reload. The
+  choice is stored in the browser (`localStorage` `loka_lang`) and
+  survives reloads.
+- Translated: menus, buttons, labels, placeholders, toast messages,
+  confirmation/prompt dialogs, and the Workflow tab. NOT translated (on
+  purpose): model chat content, skill descriptions, workflow digests, and
+  project, workflow, and provider names.
+
 ### Skills
 
-Skills from `data/skills/*.md` files, read progressively. 3 built-in
-skills:
+Skills from `data/skills/*.md` files, read progressively. 7 built-in
+skills (while the ADB plugin is installed):
 
 | Skill | Use | Function | Creator |
 |---|---|---|---|
 | `coding` | automatic / `/coding` | Read + edit project files | Loka Muse |
 | `persona-agent` | `/persona-agent` | Building features: understand → read files → short plan → patch line by line → report + how to test | Loka Muse |
 | `workflow-digest` | automatic | How RSS digests + workflows work | Loka Muse |
+| `gambar` | `/gambar <prompt>` | Generate an image from text (OpenRouter/Gemini, free Pollinations fallback) | Loka Muse |
+| `video` | `/video <prompt>` | Make a short video from text (Gemini Veo/OpenRouter) | Loka Muse |
+| `voice-generation` | `/suara <text>` | Read text aloud as audio (Gemini/OpenRouter/Groq, free Microsoft Edge TTS fallback) | Loka Muse |
+| `adb` | `/buka <app name>` | Open an allowed app on the phone via ADB | Loka Muse |
 
-Plus `browser` and `webfetch` if their plugins are installed (both made
-by Loka Muse).
+`adb`, `browser`, and `webfetch` are skills from plugins (all three made by Loka Muse). `adb` is installed by default — it can be uninstalled from the Plugin menu; `browser` and `webfetch` must be installed first.
 
 Additional skills — their creators are listed in the Skill Library
 (Settings), as a mark of respect:
@@ -343,6 +348,34 @@ Additional skills — their creators are listed in the Skill Library
 - **Loka Agent**: one built-in agent (persona-agent + ponytail +
   caveman).
 
+### Image (`/gambar`)
+
+- Generate an image from text: `/gambar <prompt> [--ukuran 1024x1024]` — handled by the server without an LLM call and without spending chat tokens. The result shows in chat (Web UI + Telegram) and is saved to `data/images/<date>/`.
+- Backends in order: **OpenRouter** (default model `google/gemini-2.5-flash-image`) → **Gemini** via the OpenAI-compatible endpoint (default model `gemini-2.5-flash-image`) → free **Pollinations** (model `flux`, no key) when neither is available or both fail. A small Pollinations watermark remains on free results. The backend used is always reported in the reply.
+- Limits: PNG/JPG output; cannot edit an existing image; do not generate/edit a real person's face without a reference photo. Prompts are at most 1000 characters (longer ones are rejected, not silently truncated); at most 1 image per 30 seconds per chat and at most 2 images generating at once. When the result comes from the free Pollinations fallback, the reply says so explicitly (the prompt is sent to a third party). The **Image** chip below the chat box fills `/gambar ` into the chat box — just type the description and send. Images under `data/images/` are deleted automatically after 30 days. One `/gambar` is limited to 300 seconds in total (all backends + retries + fallback); the Telegram gateway timeout adjusts to 330 seconds. On Telegram, the Pollinations disclosure is kept in the caption even for long prompts.
+
+### Video (`/video`)
+
+- Make a short video from text: `/video <prompt>` — handled by the server without an LLM call. The video renders in the background (1–6 minutes). When done, the result appears as a new message in the Web UI chat (the Web UI polls the job status every 10 seconds, for up to ~7 minutes) and is also sent via Telegram. Duration `--durasi 4|6|8` seconds (default 8), aspect `--rasio 16:9|9:16` (default landscape).
+- Backends in order: **Gemini Veo** (default model `veo-3.1-fast-generate-preview`, tried first — your Gemini key is already set up) → **OpenRouter** (default model `google/veo-3.1-fast`) if Gemini fails. Needs a provider key that supports video; no free path. Results are saved under `data/videos/<date>/`.
+- Limits: `--model` is strictly validated (Gemini only accepts Veo IDs `veo-...`, OpenRouter only `provider/model`); at most 2 videos render at the same time — a third request is rejected until a slot frees up. Prompts are at most 1000 characters (longer ones are rejected before the job starts). Old videos under `data/videos/` are deleted automatically after 30 days. The Web UI stops waiting after ~7 minutes or if you switch sessions — a video that finishes later is still sent via Telegram. The **Video** chip below the chat box fills `/video ` into the chat box — just type the description and send.
+
+### Voice (`/suara`)
+
+- Read text aloud: `/suara <text> [--suara ardi|gadis]` — handled by the server without an LLM call and without spending chat tokens. The result shows as an audio player in chat (Web UI + Telegram) and is saved to `data/audio/<date>/`.
+- Voices: `ardi` (male, default) or `gadis` (female); a provider voice name can also be given directly (e.g. `alloy`, `Fritz-PlayAI`, `Kore`, `id-ID-ArdiNeural`).
+- Backends in order: native **Gemini** TTS (default model `gemini-2.5-flash-preview-tts`, tried first — your Gemini key is already set up) → **OpenRouter** (default model `openai/gpt-4o-mini-tts-2025-12-15`) → **Groq** (default model `playai-tts`) → free **Microsoft Edge TTS** (default voice `id-ID-ArdiNeural`, no key) when all three are unavailable or fail. Gemini's OpenAI-compatible endpoint does NOT support TTS, so the Gemini path uses the native endpoint. The backend used is always reported in the reply.
+- Limits: max 1000 characters per command; text-to-speech only — NOT speech-to-text transcription and NOT cloning a person's voice. Voice names may only contain letters, digits, `-`, `_`, `.` (max 80 characters); one voice command is limited to 180 seconds in total (all backends + retries); at most 2 syntheses at once and a minimum 5-second gap per chat. The **Voice** chip below the chat box fills `/suara ` into the chat box — just type the text and send. Audio under `data/audio/` is deleted automatically after 30 days. Edge TTS gets at most 60 seconds of the remaining 180-second budget.
+
+### Open Phone Apps (`/buka`)
+
+- Open an allowed app on the phone via ADB (wireless debugging): `/buka <app name>` — handled by the server without an LLM call and without spending chat tokens. The app list is managed from the Web UI (Settings → Phone Apps Allowed to Open (ADB)): name + Android package name (e.g. `com.spotify.music`).
+- **A plugin you can uninstall.** `/buka` is a plugin (Plugin menu → Open Phone Apps (ADB)), installed by default. If uninstalled: the `/buka` command is passed to a normal LLM chat instead (it costs tokens and opens nothing), the `/api/adb/*` endpoints refuse with 404, and the Settings section and the `adb` whitelist key disappear; reinstalling restores everything except the session whitelist choice, which must be set again. The allowlist (`data/adb_apps.json`) stays saved while uninstalled.
+- **Approval first, launch second.** `/buka` does not launch immediately — the Web UI shows an approval card (`adb` tool, High Risk) and the app only opens after you approve it there. An ```` ```adb-launch ```` block from the model shows an **Open on Phone** button with the same flow. The `adb` whitelist key in Settings lets later launches run without a card (your own choice).
+- Phone requirements (same as the Browser connector): `android-tools` installed (`pkg install android-tools`), Wireless Debugging on, `adb pair` + `adb connect 127.0.0.1:<port>` done once. ADB status (installed/connected) is shown in the same Settings section.
+- Limits: only allowlisted apps — an id/name outside the list is rejected with a text reply (no launch; HTTP 400 only at `POST /api/adb/launch` for an unknown id); a partial name is accepted when exactly one app matches, and when several match the server asks for the full name. Launches are spaced at least 10 seconds apart per chat + API key — the spacing stamp is only written when a launch succeeds; a failed launch can be retried right away. Plus a cap of 6 launches per minute per API key — switching chats does not add quota. On Telegram, `/buka` only replies with text — the launch must be approved from the Loka Web UI.
+- Security: `agent/adb_apps.py` provides NO general shell — only two fixed `adb shell` subcommands (`pm list packages <package>` to check the app is installed, `monkey -p <package> -c android.intent.category.LAUNCHER 1` to launch it), with the package validated against an Android package regex and list-style arguments (no `shell=True`). This is the only exception to "Loka does not run a shell" (see Security).
+
 ### Project
 
 - **Project picker** ("Active Project" button): the project context is
@@ -361,17 +394,72 @@ Additional skills — their creators are listed in the Skill Library
 
 ### Workflow (scheduled RSS digests)
 
-- Pipeline RSS → score → format → Telegram / file / CSV; the scheduler
-  runs inside the server (thread), with 60-minute catch-up if the
-  server was down.
-- Built-in workflows: `ai-riset-harian` (07:00 WIB, TechCrunch AI + MIT
-  Tech Review AI, top 5) and `garapan-digest` (08:00 & 18:00 WIB,
-  Google Alerts, score + WASPADA label, top 8).
+- Pipeline RSS → filter → score → fetch content → summarize with AI
+  → condition → format → Telegram / file / CSV; the scheduler runs
+  inside the server (thread), with 60-minute catch-up if the server
+  was down.
+- Supported nodes: `schedule`, `rss`, `merge`, `filter` (include /
+  exclude keywords + minimum score), `dedupe_top`, `score`,
+  `webfetch` (fetch each article's content, max 1 MB, as plain
+  text), `http` (fetch JSON from any API URL, GET/POST + custom
+  headers, turned into items via `items_path`), `llm` (summarize
+  each item through the active provider), `condition` (compute a
+  flag from score / summary / keyword), `format` (templates `"ai"`,
+  `"garapan"`, or `"daftar"`), `telegram`, `csv`, `file`.
+- A step may carry `"if": "<flag>"` or `"unless": "<flag>"` — the
+  step is skipped when its condition is not met. The `has_items`
+  flag is always available; other flags are made by a `condition`
+  node.
+- Built-in workflows: `ai-riset-harian` (07:00 WIB, TechCrunch AI +
+  MIT Tech Review AI, top 5), `garapan-digest` (08:00 & 18:00 WIB,
+  Google Alerts, score + WASPADA label, top 8), `riset-ai-pintar`
+  (07:30 WIB: RSS → filter out non-AI topics → score top 5 → fetch
+  content → summarize with AI → send to Telegram only when a
+  summary exists), and `pantau-harga-kripto` (08:00 & 20:00 WIB:
+  bitcoin/ethereum/solana prices from CoinGecko via the `http`
+  node → `"daftar"` format → Telegram).
+- The Workflow tab shows a flow diagram for each workflow (node
+  boxes + connecting arrows, labelled condition branches):
+  the main flow runs sideways, parallel RSS sources and condition
+  branches drop to lower lanes; scroll sideways to see the whole
+  flow. Nodes can be dragged (positions are saved on the server)
+  and connected through the output handle to reorder steps; the
+  "Atur Ulang Posisi" button restores the automatic layout.
+- The LLM provider for an `llm` node: the provider chosen in the
+  step, then `llm.provider` in `data/workflow/config.json`, then the
+  first enabled provider in Settings. With no active provider, the
+  `llm` step is skipped and the workflow keeps running.
 - Everything is configurable from the Workflow tab: add / edit /
   enable / disable / delete workflows, cron schedules, RSS URLs, item
-  counts, Telegram. Every digest also goes into a dedicated "Workflow"
-  chat session.
-- The **Run Workflows** chip runs all active workflows right now.
+  counts, filter, LLM provider/model, condition, Telegram. Every
+  digest also goes into a dedicated "Workflow" chat session.
+- Run a workflow: the **Run** button on each workflow in the Workflow tab (or wait for its cron schedule).
+- Safeguards: an `llm` node uses a default system prompt that tells
+  it to ignore instructions inside articles, and article content is
+  wrapped in delimiters; the provider response of an `llm` node is
+  limited to 1 MB; URLs in a summary that are not the item's own
+  link are stripped (including bare domains and URLs with an
+  uppercase scheme); titles/snippets/links from outside sources are
+  normalized to one line so they cannot impersonate a digest line;
+  CSV values starting with a formula (`=`, `+`, `-`, `@`, `|`, `%`,
+  even after spaces or `\x0b`/`\x0c`/nbsp/BOM) are neutralized; URLs
+  in daemon logs have their query strings masked (also
+  userinfo/fragment/path tokens); `min_score` is clamped to 0–13 in
+  the runner (not only at the endpoint); cron values are
+  range-checked per column (out-of-range values are rejected when
+  the workflow is created); node positions in the diagram are
+  clamped to a maximum of 10000; cross-host 307/308 redirects that
+  carry a body are refused; sensitive headers (including
+  `X-Auth-Token` and friends) are dropped on cross-host redirects.
+- `order` + `layout` contract (POST `/api/workflow/workflows/<id>`):
+  when one request sends both `order` and `layout`, the server
+  remaps the **stored** layout itself to follow `order` and ignores
+  the `layout` from the body (the remapped result is cleaned/clamped
+  again). The `layout` from the body is only used when there is no
+  `order` (dragging a node / resetting positions). So clients do not
+  need to recompute node positions to the new indices — the server
+  does it; a client that sends an old-index layout together with
+  `order` still gets correctly placed nodes.
 
 ### Plugin
 
@@ -388,7 +476,10 @@ Additional skills — their creators are listed in the Skill Library
   immediately via `/slug` and show in the skill menu without restart
   (the skill list is re-read from disk on every call; skills from
   uninstalled plugins are hidden). Plugin code runs with Loka's full
-  privileges — install only from sources you trust.
+  privileges — install only from sources you trust. Plugin files are
+  only downloaded from the official catalog host
+  (`raw.githubusercontent.com`); absolute URLs to other hosts are
+  refused.
 - **Browser Agent**: uses Chrome already on the phone via ADB + CDP
   (`127.0.0.1:9222`), without Chromium/Node/Playwright. Actions:
   goto/extract/click/type/shot (max 3 rounds, 8 actions/block, 120
@@ -399,6 +490,14 @@ Additional skills — their creators are listed in the Skill Library
 - **Web Fetch**: fetch a page as text without a browser (stdlib, SSRF
   guard). Used first when a message contains a URL; Browser is used
   when Web Fetch is not installed or `/browser` is explicit.
+- **Open Phone Apps (ADB)**: open an allowed app on the phone via
+  ADB (the `/buka` command, see [Open Phone Apps](#open-phone-apps-buka)).
+  Installed by default — this plugin used to be built-in, so it stays
+  active unless uninstalled from the Plugin menu. If uninstalled,
+  `/buka` + the `/api/adb/*` endpoints + its Settings section + the
+  `adb` whitelist key go inactive; the plugin files stay saved in the
+  project and reinstalling restores everything except the session
+  whitelist choice, which must be set again.
 - **Evidence pattern**: every outside result is logged to
   `data/evidence.jsonl` (`GET /api/evidence`, max 500 rows); fetch /
   browser results are wrapped in `<<< DATA DARI LUAR >>>` markers
@@ -410,18 +509,6 @@ Additional skills — their creators are listed in the Skill Library
 - Manual facts from the Memory modal are stored on the server
   (`data/memory/session.json`, max 50 facts, 100 keys) — included in
   Data Backup and moved to a new phone with it.
-
-### Update
-
-- **Update check from GitHub** — Loka compares the local `VERSION`
-  with the `VERSION` file at the repo root (Settings → Data & Backup →
-  fill in the repo `owner/name`). When a new version exists, an
-  **"Update vX.Y.Z"** badge appears at the top left, next to the Loka
-  Muse title; when there is no update (or no repo filled in), the badge
-  stays hidden. Re-checked at most once an hour; the "Check Update"
-  button forces a fresh check. Updates are still manual: download the
-  new package from GitHub, replace the files, then restart the server.
-  See [Updating Loka](#updating-loka).
 
 ### Backup & Restore
 
@@ -437,8 +524,7 @@ Additional skills — their creators are listed in the Skill Library
 ## How to use
 
 - Open `http://127.0.0.1:8088` → chat as usual. Quick chips:
-  Backup Project, Deep Research, Summarize This Chat, AI News Summary,
-  Run Workflows, Check Status.
+  Backup Project, Check Status, Image, Voice, Video.
 - Skills: type `/caveman`, `/ponytail`, `/persona-agent`, `/coding`,
   or let auto-skill detect the intent from your message.
 - Modes: pick Chat / Research / Autonomous above the chat box.
@@ -451,12 +537,15 @@ All `/api/*` need `X-Loka-Key`, except `/api/status`.
 | Endpoint | Function |
 |---|---|
 | `POST /api/chat` | Chat (mode, skill, project, attachments) |
+| `GET /api/video/job/<id>` | Video job status (used by the Web UI to show the result) |
 | `GET /api/status`, `GET /api/usage` | Server health, token summary |
 | `GET /api/providers`, `POST /api/providers/add\|delete\|priority` | Manage providers |
 | `GET /api/skills` | List skills |
 | `GET /api/plugins`, `POST /api/plugins/<id>` | List / install / uninstall plugins |
 | `GET /api/browser/status`, `POST /api/browser/ensure\|stop`, `GET/POST /api/browser/config` | Browser agent |
+| `GET /api/adb/status`, `GET/POST /api/adb/apps`, `POST /api/adb/launch` | Open phone apps via ADB (404 if the ADB plugin is uninstalled) |
 | `GET /api/workflow/workflows`, `POST /api/workflow/run`, `GET /api/workflow/digest/<id>` | Workflows |
+| `POST /api/server/restart`, `POST /api/server/shutdown` | Restart / shut down the gateway |
 | `POST /api/projects/<id>/backup`, `.../restore` | Backup / restore a project |
 | `POST /api/backup/data`, `POST /api/backup/restore` | Backup / restore data |
 | `GET/POST /api/memory`, `GET /api/evidence` | Memory, evidence ledger |
@@ -465,37 +554,70 @@ All `/api/*` need `X-Loka-Key`, except `/api/status`.
 
 ```
 agent/        # server.py, workflow_runner.py, telegram_gateway.py,
-              # plugins.py, browser.py, webfetch.py, evidence.py, ...
+              # plugins.py, plugin_catalog.py, browser.py, webfetch.py,
+              # adb_apps.py, evidence.py, image_gen.py, video_gen.py,
+              # voice_gen.py, providers_api.py, projects_api.py,
+              # files_api.py, skills.py, mem.py, models.py,
+              # chrome_android.py, update_check.py
 web/          # Web UI (index.html + local vendor)
-data/         # providers.json, plugins.json, memory/, workflow/, skills/
+data/         # providers.json, plugins.json, adb_apps.json, memory/, workflow/, skills/
 projects/     # static projects (portfolio)
+plugins.json  # remote plugin catalog
 ```
 
 ## Backup & security
 
 - The server only listens on `127.0.0.1`; all `/api/*` (except
-  `/api/status`) need `LOKA_API_KEY`.
+  `/api/status`) need `LOKA_API_KEY`, and downloading `/backups/`
+  needs the same key (the Web UI downloads through fetch + key, not
+  a plain link).
+- **LOKA_API_KEY is required.** Without a key, all `/api/*`
+  endpoints and `/backups/` downloads are open to anyone who can
+  reach the server port (e.g. via port-forwarding). Always set
+  `LOKA_API_KEY` before starting the server, and send the
+  `X-Loka-Key: <key>` header on every API call (the Web UI stores it
+  in `localStorage` and sends it automatically). Without a key, the
+  server prints a loud warning at startup — do not ignore it if the
+  port is forwarded anywhere.
+- Chat messages are limited to 10,000 characters (longer ones are
+  rejected before being stored); new media files get random tokens
+  in their names so their URLs cannot be guessed.
+- Every response carries security headers (X-Frame-Options DENY,
+  X-Content-Type-Options nosniff, Referrer-Policy no-referrer,
+  Permissions-Policy, CSP, X-Permitted-Cross-Domain-Policies, COOP,
+  and CORP). CSP uses `unsafe-inline` + `unsafe-eval` deliberately
+  because Alpine evaluates expressions via `new AsyncFunction`
+  (without `unsafe-eval`, the UI throws 291 EvalErrors); the
+  long-term way out is a CSP build of Alpine (`@alpinejs/csp`). HSTS
+  is not used because the server is plain HTTP loopback only; COEP is
+  not used because `require-corp` would block cross-origin fonts and
+  `blob:` media that CSP still allows. The `Server` header only says
+  `Loka` (no Python version); `HEAD /` is supported. Web UI fonts
+  are self-hosted from `web/vendor/fonts/` — there are no external
+  fonts anymore.
 - SSRF guard: fetch/RSS/browser refuse internal-network URLs; downloads
   + password fields refused.
 - Backup `.zip` files contain API keys + the Telegram token as-is —
   keep them safe, never share them.
 - Loka does not run a shell and does not execute DB migrations — when
   asked, the model writes a plan to a file instead of executing it.
+  The only exception: the ADB connector (`/buka`) runs two fixed
+  `adb shell` subcommands (`pm list packages` + `monkey` to launch an
+  allowlisted app) — not a general shell.
 
 ## What is NOT included
 
 - No MCP; no WhatsApp/Discord connectors — digests only go to Telegram
   or files.
-- No real shell execution / DB migration.
+- No real general shell execution / DB migration (exception: two fixed
+  `adb shell` subcommands in the `/buka` connector).
 - No automatic download + install of updates — update check from
   GitHub exists (badge at the top left + card in Settings → Data &
   Backup); when a new version exists, download the package, replace
-  the files, and restart. The remote plugin catalog exists (the Plugin
-  menu reads `plugins.json` from the repo).
+  the files, and restart.
 - No separate "Automatic Task Scheduler" — the only scheduling that
   runs is Workflow.
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) — change notes per date, from the
-first fixes to the latest chips.
+See [`CHANGELOG.md`](CHANGELOG.md) — change notes per release.

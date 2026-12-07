@@ -1,6 +1,22 @@
 {
   "plugins": [
     {
+      "description": "Buka aplikasi yang diizinkan di HP lewat ADB (perintah /buka). Tiap peluncuran minta persetujuan dulu. Terpasang bawaan — copot dari menu Plugin kalau tidak dipakai.",
+      "files": [
+        {
+          "path": "agent/adb_apps.py",
+          "url": "agent/adb_apps.py"
+        },
+        {
+          "path": "data/skills/adb.md",
+          "url": "data/skills/adb.md"
+        }
+      ],
+      "id": "adb",
+      "name": "Buka Aplikasi (ADB)",
+      "version": "1.0.0"
+    },
+    {
       "description": "Loka membuka halaman web lewat Chrome yang sudah ada di HP (ADB + CDP). Tanpa Chromium/Node/Playwright di Termux. Butuh Android 11+ dan Debug Nirkabel sekali di awal.",
       "files": [
         {

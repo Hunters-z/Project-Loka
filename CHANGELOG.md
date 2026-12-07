@@ -1,5 +1,30 @@
 # CHANGELOG — Loka Muse
 
+## 1.2.0 — 2026-12-07
+
+- **Workflow v2** — node baru filter, webfetch, llm, dan condition +
+  if/unless di semua step; diagram alur bercabang dengan drag-and-drop
+  (posisi + urutan tersimpan); node `http` (ambil JSON dari API apa pun
+  lewat SSRF guard) + template format `daftar`; workflow flagship Riset
+  AI Pintar (07:30 WIB) dan Pantau Harga Kripto (08:00 & 20:00 WIB).
+- **Perintah media** — `/gambar`, `/video`, dan `/suara` dari chat;
+  `/video` dan `/suara` memakai Gemini dulu, OpenRouter/Groq/Edge TTS
+  sebagai cadangan; hasil tersimpan di `data/images/`,
+  `data/videos/`, `data/audio/` dan bisa dikirim ke Telegram.
+- **ADB jadi plug-in** — perintah `/buka` + daftar aplikasi di
+  Pengaturan kini plug-in bawaan yang bisa dicopot dari menu Plugin
+  (copot = `/buka` jadi chat biasa, endpoint `/api/adb/*` 404);
+  whitelist `adb` mengikuti status plug-in; kartu persetujuan yang
+  diklik sebelum status plug-in dimuat ditunda sampai statusnya jelas.
+- **Pengalih bahasa ID ⇄ EN** — hanya di Pengaturan (Bahasa Antarmuka),
+  tombol ID/EN; menerjemahkan chrome UI, bukan isi chat model.
+- **Chip baru** — Backup Project, Cek Status, Gambar, Suara, Video
+  (chip mengisi perintah, tidak langsung mengirim).
+- **Perbaikan audit loka-1 sampai loka-4** — 55 + 45 + 24 + 22 temuan
+  diperbaiki dan terverifikasi; unit test 387/387.
+- **Whitelist dirapikan** — hanya kunci yang benar-benar mengawal alur
+  persetujuan (`file_patch`, `adb`); `memori` dihapus dari UI.
+
 ## 1.1.0 — 2026-11-28
 
 - **Katalog plugin jarak jauh** — menu Plugin membaca `plugins.json`

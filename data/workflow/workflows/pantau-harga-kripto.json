@@ -1,0 +1,45 @@
+{
+  "id": "pantau-harga-kripto",
+  "name": "Pantau Harga Kripto",
+  "active": true,
+  "steps": [
+    {
+      "type": "schedule",
+      "name": "Schedule Trigger — 08:00 & 20:00 WIB",
+      "cron": "0 8,20 * * *"
+    },
+    {
+      "type": "http",
+      "name": "HTTP — Harga Kripto (CoinGecko)",
+      "url": "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true",
+      "method": "GET",
+      "items_path": "",
+      "limit": 20
+    },
+    {
+      "type": "format",
+      "name": "Format Digest",
+      "template": "daftar"
+    },
+    {
+      "type": "telegram",
+      "name": "Telegram — Kirim Digest"
+    },
+    {
+      "type": "csv",
+      "name": "Backlog CSV",
+      "file": "harga-kripto.csv",
+      "columns": [
+        "tanggal",
+        "judul",
+        "snippet",
+        "sumber"
+      ]
+    },
+    {
+      "type": "file",
+      "name": "Simpan Digest",
+      "file": "digest-harga-kripto.txt"
+    }
+  ]
+}

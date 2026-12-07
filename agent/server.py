@@ -5,8 +5,10 @@ Loka Muse — Multi-Provider AI Agent Server
 import os
 import sys
 import re
+import hashlib
 import hmac
 import json
+import math
 import threading
 import time
 import urllib.request
@@ -22,7 +24,7 @@ class ReuseServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
 
 PORT = int(os.environ.get("LOKA_PORT", 8088))
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 _START = time.time()  # untuk uptime di /api/status
 
 # Optional API key: set LOKA_API_KEY before starting the server.
@@ -39,6 +41,44 @@ MESSAGES_FILE = DATA_DIR / "messages.json"
 # Kunci tulis messages.json: baca-ubah-tulis harus atomik supaya dua
 # chat yang berjalan bersamaan tidak saling menimpa riwayat.
 MESSAGES_LOCK = threading.Lock()
+
+# LOKA-1-F4/F21: pembatas laju perintah media (per chat + global).
+# /gambar: cooldown 30 dtk per chat, maks 1 job per chat, maks 2
+# generasi bersamaan (semua chat). /suara: cooldown 5 dtk per chat,
+# maks 1 sintesis per chat (LOKA-2-F11), maks 2 sintesis bersamaan.
+# Satu kunci untuk semua state media.
+_MEDIA_STATE_LOCK = threading.Lock()
+_IMAGE_COOLDOWN_S = 30
+_IMAGE_SEMAPHORE = threading.Semaphore(2)
+_IMAGE_LAST = {}        # identitas media -> monotonic saat /gambar terakhir SELESAI (LOKA-2-F30)
+_IMAGE_RUNNING = set()  # identitas media dengan /gambar yang sedang berjalan
+_VOICE_COOLDOWN_S = 5
+_VOICE_SEMAPHORE = threading.Semaphore(2)
+_VOICE_LAST = {}        # identitas media -> monotonic saat /suara terakhir dimulai
+_VOICE_RUNNING = set()  # identitas media dengan /suara yang sedang berjalan (LOKA-2-F11)
+_ADB_COOLDOWN_S = 10
+_ADB_LAST = {}          # identitas media -> monotonic saat /api/adb/launch terakhir BERHASIL
+_ADB_RUNNING = set()    # identitas media dengan launch yang sedang berjalan (LOKA-3-F2)
+_ADB_KEY_WINDOW = {}    # sidik kunci API -> [monotonic saat peluncuran dimulai] (LOKA-3-F3)
+_ADB_KEY_LIMIT = 6      # maks peluncuran per kunci per jendela
+_ADB_KEY_PERIOD_S = 60.0
+# LOKA-2-F36/F9: stempel cooldown di-prune — entri > 1 jam dihapus,
+# jumlah dibatasi 1000 (pola yang sama seperti _prune_jobs video).
+_MEDIA_LAST_TTL_S = 3600
+_MEDIA_LAST_MAX = 1000
+
+
+def _prune_media_last_locked(now=None):
+    """Hapus stempel cooldown media yang kedaluwarsa + tegakkan cap
+    jumlah. Dipanggil dengan _MEDIA_STATE_LOCK sudah dipegang."""
+    now = time.monotonic() if now is None else now
+    for _d in (_IMAGE_LAST, _VOICE_LAST, _ADB_LAST):
+        for _k in [k for k, v in _d.items() if now - v > _MEDIA_LAST_TTL_S]:
+            del _d[_k]
+        if len(_d) > _MEDIA_LAST_MAX:
+            _old = sorted(_d.items(), key=lambda kv: kv[1])
+            for _k, _v in _old[:len(_d) - _MEDIA_LAST_MAX]:
+                del _d[_k]
 
 DEFAULT_PROVIDERS = {
     "providers": [],
@@ -106,10 +146,64 @@ def _wf_workflow_summary(wf):
         last = dict(WORKFLOW_STATE["runs"].get(wf.get("id", ""), {}))
     nodes = [{"type": s.get("type"), "name": s.get("name", ""), "cron": s.get("cron", ""),
               "url": s.get("url", ""), "limit": s.get("limit", ""),
-              "template": s.get("template", "")} for s in wf.get("steps", [])]
+              "template": s.get("template", ""),
+              "include": s.get("include", ""), "exclude": s.get("exclude", ""),
+              "min_score": s.get("min_score", ""), "provider": s.get("provider", ""),
+              "model": s.get("model", ""), "prompt": s.get("prompt", ""),
+              "max_items": s.get("max_items", ""),
+              "has_summary": s.get("has_summary", ""), "has_items": s.get("has_items", ""),
+              "keyword": s.get("keyword", ""),
+              "items_path": s.get("items_path", ""), "title_field": s.get("title_field", ""),
+              "link_field": s.get("link_field", ""), "text_field": s.get("text_field", ""),
+              "method": s.get("method", ""),
+              # has_headers saja — isi headers TIDAK PERNAH dikirim ke UI
+              # (bisa berisi token/API key).
+              "has_headers": bool(s.get("headers")),
+              "if": s.get("if", ""), "unless": s.get("unless", "")} for s in wf.get("steps", [])]
     return {"id": wf.get("id"), "name": wf.get("name"), "active": active,
             "crons": crons, "next_runs": [_fmt_next_id(d) for d in nxt],
-            "nodes": nodes, "last_run": last, "last_digest": digest}
+            "nodes": nodes, "last_run": last, "last_digest": digest,
+            "layout": wf.get("layout", {})}
+
+
+def _wf_clean_layout(layout, nsteps):
+    # Bersihkan layout kiriman UI: hanya kunci index step yang sah,
+    # nilai {x, y} angka, dibulatkan & dijepit >= 0. Entri aneh dibuang.
+    # LOKA-2-F2: nilai tidak-finit (±Infinity) DITOLAK — dulu lolos cek
+    # NaN lalu int(round(inf)) melempar OverflowError yang tidak
+    # ditangkap dan mematikan koneksi/server.
+    # LOKA-2-F44: hanya int/float ASLI yang diterima — bool dan string
+    # numerik ("123") ditolak (dulu float("123") / float(True) lolos).
+    if not isinstance(layout, dict):
+        return {}
+    clean = {}
+    for k, v in layout.items():
+        try:
+            i = int(k)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not 0 <= i < nsteps:
+            continue
+        if not isinstance(v, dict):
+            continue
+        x_raw = v.get("x")
+        y_raw = v.get("y")
+        if (isinstance(x_raw, bool) or isinstance(y_raw, bool)
+                or not isinstance(x_raw, (int, float))
+                or not isinstance(y_raw, (int, float))):
+            continue
+        try:
+            x = float(x_raw)
+            y = float(y_raw)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not (math.isfinite(x) and math.isfinite(y)):
+            continue
+        # F32: klem atas 10000 (konsisten dengan perbaikan client-side
+        # F55) — koordinat raksasa bisa memaksa render SVG raksasa.
+        clean[str(i)] = {"x": max(0, min(10000, int(round(x)))),
+                         "y": max(0, min(10000, int(round(y))))}
+    return clean
 
 
 def _fmt_next_id(d):
@@ -385,6 +479,70 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return origin
         return None
 
+    # LOKA-1-F60: security headers di SEMUA respons — override
+    # send_response adalah satu choke point (termasuk halaman statis,
+    # rute media, dan respons error bawaan handler). UI tidak memakai
+    # kamera/mikrofon (tidak ada getUserMedia di web/index.html), jadi
+    # Permissions-Policy boleh menutup semuanya. CSP mengizinkan yang
+    # dipakai UI: inline <script>/<style> (Alpine), font lokal maupun
+    # Google Fonts (F59), gambar/media blob: untuk pratinjau.
+    SECURITY_HEADERS = {
+        "X-Frame-Options": "DENY",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+        # LOKA-2-F45: tiga header hardening tambahan yang aman untuk
+        # UI ini (semua resource same-origin, tidak ada popup lintas
+        # origin): X-Permitted-Cross-Domain-Policies, COOP, CORP.
+        # TIDAK ditambah, dengan alasan:
+        # - HSTS: server ini HTTP loopback (127.0.0.1) — browser
+        #   mengabaikan HSTS di atas HTTP, jadi tidak bermakna; hanya
+        #   relevan bila suatu hari disajikan lewat HTTPS.
+        # - COEP (require-corp): berisiko memecahkan UI — CSP masih
+        #   mengizinkan font lintas origin (fonts.googleapis.com /
+        #   fonts.gstatic.com) dan media blob:, yang tidak membawa
+        #   CORP; satu subresource tanpa CORP akan diblokir seluruhnya.
+        "X-Permitted-Cross-Domain-Policies": "none",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        # LOKA-2-F25: 'unsafe-inline' + 'unsafe-eval' di CSP adalah
+        # trade-off SADAR yang terdokumentasi, bukan kelalaian.
+        # 'unsafe-eval' WAJIB ada: Alpine (vendor/alpine.js) mengevaluasi
+        # ekspresi x-data/x-show/x-text lewat `new AsyncFunction` — tanpa
+        # ini UI melempar 291 EvalError dan semua binding mati (terbukti
+        # A/B: server tanpa CSP = 0 exception, dengan CSP tanpa
+        # 'unsafe-eval' = 291 EvalError). 'unsafe-inline' WAJIB ada:
+        # seluruh <script>/<style> UI ditulis inline di web/index.html
+        # (pola Alpine) — tanpa ini UI tidak jalan sama sekali.
+        # script-src sudah mengandung 'unsafe-inline', jadi
+        # 'unsafe-eval' tidak memperlemah posisi XSS secara material.
+        # Alternatif jangka panjang: ganti vendor/alpine.js ke build
+        # CSP Alpine (@alpinejs/csp) + pindahkan inline script/style
+        # ke file eksternal, lalu hapus 'unsafe-eval' dan
+        # 'unsafe-inline' lagi.
+        "Content-Security-Policy": (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com data:; "
+            "img-src 'self' data: blob:; "
+            "media-src 'self' blob:; "
+            "connect-src 'self'; "
+            "frame-ancestors 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'"),
+    }
+
+    def version_string(self):
+        # LOKA-2-F26: header Server bawaan membocorkan versi Python
+        # ("BaseHTTP/0.6 Python/3.x") — ganti nilai generik.
+        return "Loka"
+
+    def send_response(self, code, message=None):
+        super().send_response(code, message)
+        for _k, _v in self.SECURITY_HEADERS.items():
+            self.send_header(_k, _v)
+
     def _send_json(self, data, status=200):
         body = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
@@ -410,6 +568,26 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _media_identity(self, chat_id):
+        """Identitas pembatas media (LOKA-2-F9): chat_id body +
+        sidik kunci API yang dipakai (SHA-256, 16 hex pertama — kunci
+        aslinya tidak pernah disimpan/di-log). Dua kunci API berbeda
+        tidak saling mengotori bucket cooldown/running; dua chat
+        Telegram yang berbeda tetap identitas berbeda (chat_id
+        Telegram sah per chat), jadi pemakaian Telegram normal tidak
+        pecah. Sisa batas: rotasi chat_id dalam SATU kunci yang sama
+        masih membuat identitas baru — yang menahan banjir di situ
+        adalah semaphore global maks 2 (bukan cooldown per chat).
+        Pengecualian: /api/adb/launch punya jendela per kunci sendiri
+        (maks 6/menit, LOKA-3-F3) yang tidak bisa diakali rotasi chat_id."""
+        _key = (self.headers.get("X-Loka-Key") or "").strip()
+        if not _key:
+            _auth = (self.headers.get("Authorization") or "").strip()
+            if _auth.startswith("Bearer "):
+                _key = _auth[7:].strip()
+        _fp = hashlib.sha256(_key.encode()).hexdigest()[:16] if _key else "open"
+        return f"{chat_id}|{_fp}"
+
     def do_OPTIONS(self):
         self.send_response(200)
         origin = self._cors_origin()
@@ -419,8 +597,87 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Loka-Key, Authorization")
         self.end_headers()
 
+    def _head_static(self, path):
+        """LOKA-2-F27: resolver HEAD untuk rute statis yang dikenal —
+        kembalikan (status, content_type, panjang_file) tanpa membaca
+        isi file ke memori. None = path bukan rute statis yang dikenal.
+        Aturan path + batas folder sama seperti do_GET."""
+        _mime_static = {".html": "text/html", ".css": "text/css",
+                        ".js": "application/javascript",
+                        ".svg": "image/svg+xml", ".png": "image/png",
+                        ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                        ".webp": "image/webp", ".ico": "image/x-icon",
+                        ".woff2": "font/woff2",
+                        ".mp4": "video/mp4", ".mp3": "audio/mpeg",
+                        ".wav": "audio/wav", ".zip": "application/zip"}
+        _target = None  # (base_dir, rel, {suffix: ...} atau None=semua di mime)
+        if path in ("/", "/index.html"):
+            _target = (WEB_DIR, "index.html", None)
+        elif path.startswith("/vendor/"):
+            _target = ((WEB_DIR / "vendor").resolve(), path[len("/vendor/"):],
+                       {".js", ".woff2"})
+        elif path.startswith("/projects/"):
+            _rel = path[len("/projects/"):]
+            if not _rel or _rel.endswith("/"):
+                _rel += "index.html"
+            _target = ((Path(__file__).parent.parent / "projects").resolve(), _rel,
+                       {".html", ".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico"})
+        elif path.startswith("/browser-shots/"):
+            _target = ((Path(__file__).parent.parent / "data" / "browser" / "shots").resolve(),
+                       path[len("/browser-shots/"):], {".png"})
+        elif path.startswith("/images/"):
+            _target = ((Path(__file__).parent.parent / "data" / "images").resolve(),
+                       path[len("/images/"):], {".png", ".jpg", ".jpeg", ".webp"})
+        elif path.startswith("/videos/"):
+            _target = ((Path(__file__).parent.parent / "data" / "videos").resolve(),
+                       path[len("/videos/"):], {".mp4"})
+        elif path.startswith("/audio/"):
+            _target = ((Path(__file__).parent.parent / "data" / "audio").resolve(),
+                       path[len("/audio/"):], {".mp3", ".wav"})
+        elif path.startswith("/backups/"):
+            # Arsip backup berisi rahasia — HEAD pun wajib auth.
+            if not self._authorized():
+                return (401, "application/json", None)
+            _target = ((Path(__file__).parent.parent / "data" / "backups").resolve(),
+                       path[len("/backups/"):], {".zip"})
+        if _target is None:
+            return None
+        _base, _rel, _allowed = _target
+        _f = (_base / _rel).resolve()
+        try:
+            _f.relative_to(_base)
+        except ValueError:
+            return (404, "application/json", None)
+        if _allowed is not None and _f.suffix.lower() not in _allowed:
+            return (404, "application/json", None)
+        if _f.is_file():
+            return (200, _mime_static.get(_f.suffix.lower(), "application/octet-stream"),
+                    _f.stat().st_size)
+        return (404, "application/json", None)
+
+    def do_HEAD(self):
+        # LOKA-2-F27: HEAD minimal — header yang sama seperti GET
+        # (termasuk security headers via send_response) untuk rute
+        # statis yang dikenal, tanpa body; 404 untuk path tak dikenal.
+        path = urllib.parse.urlparse(self.path).path
+        target = self._head_static(path)
+        if target is None:
+            self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            return
+        status, ctype, length = target
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        self.end_headers()
+
     def do_GET(self):
-        path = self.path.split("?")[0]
+        # LOKA-1-F39: potong query DAN fragment dari path (seperti
+        # do_POST yang memakai urlparse) — "/images/x.jpg#y" tidak
+        # lagi jadi 404 palsu karena suffix terbaca ".jpg#y".
+        path = urllib.parse.urlparse(self.path).path
         if path.startswith("/api/") and path != "/api/status" and not self._authorized():
             self._json({"error": "unauthorized: kirim header X-Loka-Key"}, 401)
             return
@@ -535,6 +792,19 @@ class GatewayHandler(BaseHTTPRequestHandler):
         elif path.startswith("/api/skills/"):
             from skills import load_skill
             _name = path.split("/")[-1]
+            # LOKA-4-F2: skill milik plugin yang belum terpasang tidak
+            # boleh dibaca isinya — samakan dengan logika _blocked di
+            # endpoint daftar /api/skills di atas (termasuk fallback
+            # {"browser", "webfetch"} bila import plugins gagal).
+            try:
+                import plugins as _plg_sk1
+                _pids1 = {p["id"] for p in _plg_sk1.list_plugins()}
+                _blocked1 = _name in _pids1 and not _plg_sk1.is_installed(_name)
+            except Exception:
+                _blocked1 = _name in ("browser", "webfetch")
+            if _blocked1:
+                self._json({"error": "Plugin %s belum terpasang. Pasang dari menu Plugin." % _name}, 404)
+                return
             self._json({"name": _name, "content": load_skill(_name)})
         elif path == "/api/memory":
             from mem import load as mem_load
@@ -542,6 +812,38 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 self._json(mem_load())
             except Exception:
                 self._json({})
+        elif path.startswith("/api/video/job/"):
+            # LOKA-2-F1: status satu job video (kontrak dengan Web UI —
+            # UI menanyakan endpoint ini tiap 10 detik sampai job
+            # selesai/gagal). Auth /api/* yang sama sudah diperiksa
+            # di atas. Respons persis:
+            # {"job_id", "status": "running"|"selesai"|"gagal",
+            #  "result": {"url","file","path","backend","model",
+            #             "duration","aspect_ratio"} | null,
+            #  "error": str | null}
+            import video_gen as _vgj
+            _jid = urllib.parse.unquote(path[len("/api/video/job/"):]).strip()
+            _job = _vgj.get_job(_jid) if _jid else None
+            if _job is None:
+                self._json({"error": "job video tidak dikenal"}, 404)
+                return
+            _st = {"berjalan": "running", "selesai": "selesai",
+                   "gagal": "gagal"}.get(_job.get("status"), _job.get("status"))
+            _res = _job.get("result") or {}
+            if isinstance(_res, dict) and _res.get("ok") and _res.get("url"):
+                _result = {"url": _res["url"],
+                           "file": str(_res.get("path") or "").split("/")[-1],
+                           "path": _res.get("path"),
+                           "backend": _res.get("backend"),
+                           "model": _res.get("model"),
+                           "duration": _res.get("duration"),
+                           "aspect_ratio": _res.get("aspect_ratio")}
+                _err = None
+            else:
+                _result = None
+                _err = _res.get("error") if isinstance(_res, dict) else None
+            self._json({"job_id": _jid, "status": _st,
+                        "result": _result, "error": _err})
         elif path.startswith("/api/history"):
             # /api/history/<chat_id>
             chat_id = path.split("/")[-1]
@@ -608,6 +910,22 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 return
             import chrome_android
             self._json(chrome_android.load_config())
+        elif path == "/api/adb/status":
+            # Status konektor ADB (terpasang + terhubung). Baca saja.
+            import plugins as _plg_adb_st
+            if not _plg_adb_st.is_installed("adb"):
+                self._json({"error": "Plugin ADB belum terpasang. Pasang dari menu Plugin."}, 404)
+                return
+            import adb_apps
+            self._json(adb_apps.adb_status())
+        elif path == "/api/adb/apps":
+            # Daftar aplikasi yang boleh dibuka (data/adb_apps.json).
+            import plugins as _plg_adb_apps
+            if not _plg_adb_apps.is_installed("adb"):
+                self._json({"error": "Plugin ADB belum terpasang. Pasang dari menu Plugin."}, 404)
+                return
+            import adb_apps
+            self._json({"apps": adb_apps.load_apps()})
         elif path == "/" or path == "/index.html":
             index_file = WEB_DIR / "index.html"
             if index_file.exists():
@@ -621,19 +939,30 @@ class GatewayHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json({"error": "UI not found"}, 404)
         elif path.startswith("/vendor/"):
-            # Aset JS lokal (Tailwind/Lucide/Alpine di web/vendor/) — Web UI
-            # tetap jalan meski internet HP jelek / CDN diblokir.
-            f = WEB_DIR / path.lstrip("/")
-            if f.exists() and f.suffix == ".js":
+            # Aset lokal (JS Tailwind/Lucide/Alpine + font .woff2 di
+            # web/vendor/) — Web UI tetap jalan meski internet HP jelek
+            # / CDN diblokir. F59: font self-host (Inter, JetBrains
+            # Mono, Plus Jakarta Sans) dilayani dari
+            # /vendor/fonts/*.woff2, bukan data URI base64 di index.html.
+            _mime_vendor = {".js": "application/javascript",
+                            ".woff2": "font/woff2"}
+            _base_vendor = (WEB_DIR / "vendor").resolve()
+            _f = (_base_vendor / path[len("/vendor/"):]).resolve()
+            try:
+                _f.relative_to(_base_vendor)
+            except ValueError:
+                self._send_json({"error": "Not found"}, 404)
+                return
+            if _f.is_file() and _f.suffix.lower() in _mime_vendor:
                 self.send_response(200)
-                self.send_header("Content-Type", "application/javascript")
+                self.send_header("Content-Type", _mime_vendor[_f.suffix.lower()])
                 self.end_headers()
                 try:
-                    self.wfile.write(f.read_bytes())
+                    self.wfile.write(_f.read_bytes())
                 except (BrokenPipeError, ConnectionResetError):
                     pass
             else:
-                self._send_json({"error": f"Not found: {path}"}, 404)
+                self._send_json({"error": "Not found"}, 404)
         elif path.startswith("/projects/"):
             # File project statis (mis. portfolio): projects/<nama>/index.html
             # disajikan dari folder projects/ di root Loka. Path dibatasi
@@ -661,7 +990,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError):
                     pass
             else:
-                self._send_json({"error": f"Not found: {path}"}, 404)
+                self._send_json({"error": "Not found"}, 404)
         elif path.startswith("/browser-shots/"):
             # Screenshot hasil aksi `shot` (data/browser/shots/*.png).
             # Path dibatasi di dalam folder itu, hanya .png.
@@ -682,8 +1011,84 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError):
                     pass
             else:
-                self._send_json({"error": f"Not found: {path}"}, 404)
+                self._send_json({"error": "Not found"}, 404)
+        elif path.startswith("/images/"):
+            # Gambar hasil /gambar (data/images/<tanggal>/*.png|jpg|webp).
+            # Path dibatasi di dalam folder itu (tolak "..") dan hanya
+            # file gambar — pola yang sama seperti /browser-shots/.
+            _allowed_img = {".png": "image/png", ".jpg": "image/jpeg",
+                            ".jpeg": "image/jpeg", ".webp": "image/webp"}
+            _base = (Path(__file__).parent.parent / "data" / "images").resolve()
+            _rel = path[len("/images/"):]
+            _f = (_base / _rel).resolve()
+            try:
+                _f.relative_to(_base)
+            except ValueError:
+                self._send_json({"error": "path di luar folder images"}, 400)
+                return
+            if _f.is_file() and _f.suffix.lower() in _allowed_img:
+                self.send_response(200)
+                self.send_header("Content-Type", _allowed_img[_f.suffix.lower()])
+                self.end_headers()
+                try:
+                    self.wfile.write(_f.read_bytes())
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            else:
+                self._send_json({"error": "Not found"}, 404)
+        elif path.startswith("/videos/"):
+            # Video hasil /video (data/videos/<tanggal>/*.mp4).
+            # Path dibatasi di dalam folder itu (tolak "..") dan hanya
+            # file .mp4 — pola yang sama seperti /images/.
+            _base = (Path(__file__).parent.parent / "data" / "videos").resolve()
+            _rel = path[len("/videos/"):]
+            _f = (_base / _rel).resolve()
+            try:
+                _f.relative_to(_base)
+            except ValueError:
+                self._send_json({"error": "path di luar folder videos"}, 400)
+                return
+            if _f.is_file() and _f.suffix.lower() == ".mp4":
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.end_headers()
+                try:
+                    self.wfile.write(_f.read_bytes())
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            else:
+                self._send_json({"error": "Not found"}, 404)
+        elif path.startswith("/audio/"):
+            # Suara hasil /suara (data/audio/<tanggal>/*.mp3|wav).
+            # Path dibatasi di dalam folder itu (tolak "..") dan hanya
+            # file audio — pola yang sama seperti /images/.
+            _allowed_aud = {".mp3": "audio/mpeg", ".wav": "audio/wav"}
+            _base = (Path(__file__).parent.parent / "data" / "audio").resolve()
+            _rel = path[len("/audio/"):]
+            _f = (_base / _rel).resolve()
+            try:
+                _f.relative_to(_base)
+            except ValueError:
+                self._send_json({"error": "path di luar folder audio"}, 400)
+                return
+            if _f.is_file() and _f.suffix.lower() in _allowed_aud:
+                self.send_response(200)
+                self.send_header("Content-Type", _allowed_aud[_f.suffix.lower()])
+                self.end_headers()
+                try:
+                    self.wfile.write(_f.read_bytes())
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            else:
+                self._send_json({"error": "Not found"}, 404)
         elif path.startswith("/backups/"):
+            # LOKA-1-F37: arsip backup BERISI RAHASIA (API key provider
+            # + token Telegram) — wajib X-Loka-Key seperti /api/*.
+            # Tag <a href> polos tidak bisa kirim header, jadi UI
+            # mengunduh lewat fetch + blob (downloadWithKey).
+            if not self._authorized():
+                self._json({"error": "unauthorized: kirim header X-Loka-Key"}, 401)
+                return
             # Arsip .zip hasil backup project (data/backups/*.zip).
             # Path dibatasi di dalam folder itu, hanya .zip.
             _base = (Path(__file__).parent.parent / "data" / "backups").resolve()
@@ -704,9 +1109,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError):
                     pass
             else:
-                self._send_json({"error": f"Not found: {path}"}, 404)
+                self._send_json({"error": "Not found"}, 404)
         else:
-            self._send_json({"error": f"Not found: {path}"}, 404)
+            self._send_json({"error": "Not found"}, 404)
 
     def do_POST(self):
         # Parse path
@@ -875,6 +1280,483 @@ class GatewayHandler(BaseHTTPRequestHandler):
             chat_id = body.get("chat_id", "default")
             action = body.get("action", "chat")
 
+            # LOKA-1-F43: tolak pesan > 10.000 karakter dengan 400
+            # SEBELUM disimpan ke messages.json — pesan yang ditolak
+            # pun dulu tersimpan utuh dan menggembungkan riwayat.
+            if isinstance(msg, str) and len(msg) > 10000:
+                self._json({"error": "pesan terlalu panjang (maks 10.000 karakter)"}, 400)
+                return
+
+            # Perintah lokal /gambar — ditangani server-side tanpa LLM
+            # (tidak memakai provider chat, tidak memakai kuota token).
+            # Format: /gambar <prompt> [--ukuran 1024x1024]
+            if isinstance(msg, str) and msg.strip().startswith("/gambar"):
+                _g_rest = msg.strip()[len("/gambar"):].strip()
+                _g_size = "1024x1024"
+                _m_size = re.search(r"--(?:ukuran|size)[=\s]+(\d{3,4}x\d{3,4})", _g_rest)
+                if _m_size:
+                    _g_size = _m_size.group(1)
+                    _g_rest = (_g_rest[:_m_size.start()] + _g_rest[_m_size.end():]).strip()
+                _g_prompt = re.sub(r"\s+", " ", _g_rest).strip()
+                _g_images = []
+                if not _g_prompt:
+                    _g_reply = ("Cara pakai: /gambar <prompt> [--ukuran 1024x1024]\n"
+                                "Contoh: /gambar kucing oranye duduk di atap rumah saat senja")
+                else:
+                    # LOKA-1-F4: cooldown 30 dtk per chat + maks 1 job
+                    # gambar per chat + semaphore global maks 2 generasi
+                    # bersamaan. Penolakan dibalas sebagai pesan chat
+                    # biasa (tetap tersimpan di riwayat di bawah).
+                    _g_blocked = None
+                    _g_acquired = False
+                    # LOKA-2-F9: pembatas keyed pada identitas media
+                    # (chat_id + sidik kunci API), bukan chat_id body
+                    # mentah — lihat _media_identity.
+                    _g_ident = self._media_identity(chat_id)
+                    with _MEDIA_STATE_LOCK:
+                        _prune_media_last_locked()
+                        _g_now = time.monotonic()
+                        if _g_ident in _IMAGE_RUNNING:
+                            _g_blocked = ("Masih ada gambar yang sedang dibuat untuk chat ini — "
+                                          "tunggu sampai selesai dulu.")
+                        elif _g_now - _IMAGE_LAST.get(_g_ident, 0) < _IMAGE_COOLDOWN_S:
+                            _g_wait = int(_IMAGE_COOLDOWN_S - (_g_now - _IMAGE_LAST.get(_g_ident, 0))) + 1
+                            _g_blocked = (f"Tunggu {_g_wait} detik lagi sebelum membuat gambar "
+                                          "berikutnya (maks 1 gambar per 30 detik).")
+                        elif not _IMAGE_SEMAPHORE.acquire(blocking=False):
+                            _g_blocked = ("Sedang ada 2 gambar yang dibuat bersamaan — "
+                                          "coba lagi sebentar lagi.")
+                        else:
+                            _g_acquired = True
+                            _IMAGE_RUNNING.add(_g_ident)
+                    if _g_blocked:
+                        _g_reply = _g_blocked
+                    else:
+                        try:
+                            import image_gen as _ig
+                            _g_res = _ig.generate_image(_g_prompt, size=_g_size)
+                        except Exception as _e:
+                            # Fail-soft: exception generator (termasuk
+                            # ValueError) tampil sebagai balasan error
+                            # yang jelas, bukan 500 tanpa pesan (F41).
+                            _g_res = {"ok": False, "error": f"gagal: {_e}"}
+                        finally:
+                            with _MEDIA_STATE_LOCK:
+                                _IMAGE_RUNNING.discard(_g_ident)
+                                if _g_acquired:
+                                    # LOKA-2-F30: cooldown dihitung dari
+                                    # job SELESAI (bukan mulai) — stempel
+                                    # dicatat di sini, setelah generate
+                                    # kembali (sukses maupun gagal).
+                                    _IMAGE_LAST[_g_ident] = time.monotonic()
+                                    _prune_media_last_locked()
+                            if _g_acquired:
+                                _IMAGE_SEMAPHORE.release()
+                        if _g_res.get("ok"):
+                            _g_images = [{"url": _g_res["url"], "file": _g_res["path"].split("/")[-1],
+                                          "path": _g_res["path"]}]
+                            # LOKA-1-F45: baris "Tersimpan di: data/..."
+                            # dihapus — URL tetap ada di respons
+                            # terstruktur (images[]) untuk Web UI.
+                            _g_reply = (f"Gambar sudah jadi ({_g_res.get('backend')} • {_g_res.get('model')}):\n"
+                                      f"\"{_g_prompt}\"\n"
+                                      f"Lihat: {_g_res['url']}")
+                            # LOKA-1-F5: disclosure bila yang dipakai
+                            # adalah fallback gratis Pollinations (prompt
+                            # terkirim ke pihak ketiga tanpa key).
+                            if _g_res.get("backend") == "pollinations":
+                                _g_reply += ("\n(Dibuat lewat layanan gratis Pollinations karena provider "
+                                             "berbayar tidak tersedia — prompt terkirim ke pihak ketiga.)")
+                        else:
+                            _g_reply = (f"Maaf, gambar gagal dibuat: {_g_res.get('error', 'tidak diketahui')}\n"
+                                        "Coba lagi dengan prompt yang lebih sederhana.")
+                # Simpan ke riwayat (pola yang sama seperti balasan chat
+                # biasa) lalu balas langsung — tanpa memanggil provider.
+                with MESSAGES_LOCK:
+                    _db_g = json.loads(MESSAGES_FILE.read_text()) if MESSAGES_FILE.exists() else {}
+                    if chat_id not in _db_g:
+                        _db_g[chat_id] = []
+                    if action == "regenerate" and _db_g[chat_id] and _db_g[chat_id][-1]["role"] == "assistant":
+                        _db_g[chat_id].pop()
+                    if action != "regenerate":
+                        _db_g[chat_id].append({"role": "user", "content": msg})
+                    _db_g[chat_id].append({"role": "assistant", "content": _g_reply,
+                                           "think": "Perintah /gambar — generate gambar langsung, tanpa LLM."})
+                    _db_g[chat_id] = _db_g[chat_id][-100:]
+                    MESSAGES_FILE.write_text(json.dumps(_db_g, indent=2))
+                    _history_g = _db_g[chat_id]
+                self._send_json({
+                    "reply": _g_reply,
+                    "choices": [{"message": {"role": "assistant", "content": _g_reply,
+                                             "think": "Perintah /gambar — generate gambar langsung, tanpa LLM."}}],
+                    "usage": {},
+                    "project": None,
+                    "skill": "gambar",
+                    "skills": ["gambar"],
+                    "mode": _mode,
+                    "files_read": [],
+                    "browser_steps": [],
+                    "fetch_steps": [],
+                    "shots": [],
+                    "images": _g_images,
+                    "history": _history_g
+                })
+                return
+
+            # Perintah lokal /suara — ditangani server-side tanpa LLM
+            # (tidak memakai provider chat, tidak memakai kuota token).
+            # Format: /suara <teks> [--suara ardi|gadis|<nama voice>]
+            if isinstance(msg, str) and msg.strip().startswith("/suara"):
+                _s_rest = msg.strip()[len("/suara"):].strip()
+                _s_voice = None
+                _m_voice = re.search(r"--suara[=\s]+(\S+)", _s_rest)
+                if _m_voice:
+                    _s_voice = _m_voice.group(1)
+                    _s_rest = (_s_rest[:_m_voice.start()] + _s_rest[_m_voice.end():]).strip()
+                _s_text = re.sub(r"\s+", " ", _s_rest).strip()
+                _s_audios = []
+                if not _s_text:
+                    _s_reply = ("Cara pakai: /suara <teks> [--suara ardi|gadis]\n"
+                                "Contoh: /suara Halo paduka, selamat pagi.")
+                else:
+                    # LOKA-1-F21: cooldown 5 dtk per chat + semaphore
+                    # global maks 2 sintesis bersamaan (spam /suara
+                    # menghabiskan kuota provider + membebani Edge).
+                    _s_blocked = None
+                    _s_acquired = False
+                    # LOKA-2-F9: identitas media yang sama seperti /gambar.
+                    _s_ident = self._media_identity(chat_id)
+                    with _MEDIA_STATE_LOCK:
+                        _prune_media_last_locked()
+                        _s_now = time.monotonic()
+                        # LOKA-2-F11: maks 1 sintesis berjalan per chat
+                        # (pola yang sama seperti _IMAGE_RUNNING).
+                        if _s_ident in _VOICE_RUNNING:
+                            _s_blocked = ("Masih ada suara yang sedang dibuat untuk chat ini — "
+                                          "tunggu sampai selesai dulu.")
+                        elif _s_now - _VOICE_LAST.get(_s_ident, 0) < _VOICE_COOLDOWN_S:
+                            _s_wait = int(_VOICE_COOLDOWN_S - (_s_now - _VOICE_LAST.get(_s_ident, 0))) + 1
+                            _s_blocked = (f"Tunggu {_s_wait} detik lagi sebelum membuat suara "
+                                          "berikutnya.")
+                        elif not _VOICE_SEMAPHORE.acquire(blocking=False):
+                            _s_blocked = ("Sedang ada 2 suara yang dibuat bersamaan — "
+                                          "coba lagi sebentar lagi.")
+                        else:
+                            _s_acquired = True
+                            _VOICE_LAST[_s_ident] = _s_now
+                            _VOICE_RUNNING.add(_s_ident)
+                    if _s_blocked:
+                        _s_reply = _s_blocked
+                    else:
+                        try:
+                            import voice_gen as _sg
+                            _s_res = _sg.generate_voice(_s_text, voice=_s_voice)
+                        except Exception as _e:
+                            _s_res = {"ok": False, "error": f"gagal: {_e}"}
+                        finally:
+                            with _MEDIA_STATE_LOCK:
+                                _VOICE_RUNNING.discard(_s_ident)
+                            if _s_acquired:
+                                _VOICE_SEMAPHORE.release()
+                        if _s_res.get("ok"):
+                            _s_audios = [{"url": _s_res["url"], "file": _s_res["path"].split("/")[-1],
+                                          "path": _s_res["path"]}]
+                            _s_dur = _s_res.get("duration_ms")
+                            _s_dur_txt = (f", {(_s_dur / 1000):.1f}".replace(".", ",") + " detik"
+                                          if _s_dur else "")
+                            # LOKA-1-F45: baris "Tersimpan di: data/..."
+                            # dihapus — URL tetap ada di respons
+                            # terstruktur (audios[]) untuk Web UI.
+                            _s_reply = (f"🔊 Suara sudah jadi ({_s_res.get('backend')} • {_s_res.get('voice')}"
+                                        f"{_s_dur_txt}):\n"
+                                        f"\"{_s_text}\"\n"
+                                        f"Dengarkan: {_s_res['url']}")
+                        else:
+                            _s_reply = (f"Maaf, suara gagal dibuat: {_s_res.get('error', 'tidak diketahui')}\n"
+                                        "Coba lagi dengan teks yang lebih pendek.")
+                # Simpan ke riwayat (pola yang sama seperti balasan chat
+                # biasa) lalu balas langsung — tanpa memanggil provider.
+                with MESSAGES_LOCK:
+                    _db_s = json.loads(MESSAGES_FILE.read_text()) if MESSAGES_FILE.exists() else {}
+                    if chat_id not in _db_s:
+                        _db_s[chat_id] = []
+                    if action == "regenerate" and _db_s[chat_id] and _db_s[chat_id][-1]["role"] == "assistant":
+                        _db_s[chat_id].pop()
+                    if action != "regenerate":
+                        _db_s[chat_id].append({"role": "user", "content": msg})
+                    _db_s[chat_id].append({"role": "assistant", "content": _s_reply,
+                                           "think": "Perintah /suara — text-to-speech langsung, tanpa LLM."})
+                    _db_s[chat_id] = _db_s[chat_id][-100:]
+                    MESSAGES_FILE.write_text(json.dumps(_db_s, indent=2))
+                    _history_s = _db_s[chat_id]
+                self._send_json({
+                    "reply": _s_reply,
+                    "choices": [{"message": {"role": "assistant", "content": _s_reply,
+                                             "think": "Perintah /suara — text-to-speech langsung, tanpa LLM."}}],
+                    "usage": {},
+                    "project": None,
+                    "skill": "suara",
+                    "skills": ["suara"],
+                    "mode": _mode,
+                    "files_read": [],
+                    "browser_steps": [],
+                    "fetch_steps": [],
+                    "shots": [],
+                    "images": [],
+                    "audios": _s_audios,
+                    "history": _history_s
+                })
+                return
+
+            # Perintah lokal /video — ditangani server-side tanpa LLM.
+            # Video itu ASINKRON (menit, bukan detik): handler hanya
+            # memulai job di thread daemon lalu langsung membalas
+            # "lagi dibuat". Hasil dikirim ke sesi chat ini (+ Telegram)
+            # oleh on_done saat job selesai/gagal (lihat video_gen).
+            # Format: /video <prompt> [--durasi 4|6|8] [--rasio 16:9|9:16] [--model <id>]
+            if isinstance(msg, str) and msg.strip().startswith("/video"):
+                _v_rest = msg.strip()[len("/video"):].strip()
+                _v_dur = 8
+                _v_rasio = "16:9"
+                _v_model = None
+                _m_dur = re.search(r"--durasi[=\s]+(\d+)", _v_rest)
+                _v_bad = None  # pesan penolakan durasi (LOKA-2-F4)
+                if _m_dur:
+                    # LOKA-2-F4: batasi digit SEBELUM int() — ribuan
+                    # digit membuat int() melempar ValueError (batas
+                    # digit Python 3.11+) dan crash handler tanpa
+                    # balasan JSON sama sekali.
+                    _d_raw = _m_dur.group(1)
+                    if len(_d_raw) > 2:
+                        _v_bad = (f"Durasi tidak valid: --durasi {_d_raw[:20]}… "
+                                  "— hanya 4, 6, atau 8 detik.")
+                    else:
+                        try:
+                            _v_dur = int(_d_raw)
+                        except ValueError:
+                            _v_bad = "Durasi tidak valid — hanya 4, 6, atau 8 detik."
+                    _v_rest = (_v_rest[:_m_dur.start()] + _v_rest[_m_dur.end():]).strip()
+                _m_rasio = re.search(r"--rasio[=\s]+(\d+:\d+)", _v_rest)
+                if _m_rasio:
+                    _v_rasio = _m_rasio.group(1)
+                    _v_rest = (_v_rest[:_m_rasio.start()] + _v_rest[_m_rasio.end():]).strip()
+                _m_model = re.search(r"--model[=\s]+(\S+)", _v_rest)
+                if _m_model:
+                    _v_model = _m_model.group(1)
+                    _v_rest = (_v_rest[:_m_model.start()] + _v_rest[_m_model.end():]).strip()
+                _v_prompt = re.sub(r"\s+", " ", _v_rest).strip()
+                # LOKA-2-F5 (b): event yang di-set handler setelah
+                # riwayat ditulis; on_done worker menunggu event ini.
+                _v_ready = threading.Event()
+                _v_started = None
+                _v_user_written = False
+                if _v_bad:
+                    _v_reply = f"Maaf, video tidak bisa dibuat: {_v_bad}"
+                elif not _v_prompt:
+                    _v_reply = ("Cara pakai: /video <prompt> [--durasi 4|6|8] [--rasio 16:9|9:16]\n"
+                                "Contoh: /video kucing oranye duduk di atap rumah saat senja")
+                else:
+                    import video_gen as _vg
+
+                    def _v_on_done(_res, _prompt=_v_prompt, _chat=chat_id):
+                        # Jalan di thread worker video_gen. Tambah pesan
+                        # hasil ke sesi chat yang sama + kirim ke Telegram.
+                        # LOKA-2-F29: riwayat TIDAK BOLEH lagi menyimpan
+                        # HTML mentah — pesan TEKS BIASA + field
+                        # terstruktur "videos" (UI me-render <video>
+                        # dari field itu, bukan dari isi pesan).
+                        if _res.get("ok"):
+                            # LOKA-1-F45: baris "Tersimpan di: data/..."
+                            # dihapus — URL ada di teks "Lihat:" + di
+                            # riwayat terstruktur (videos[]).
+                            _text = (f"🎬 Video sudah jadi ({_res.get('backend')} • {_res.get('model')} • "
+                                     f"{_res.get('duration')} detik):\n\"{_prompt}\"\n"
+                                     f"Lihat: {_res['url']}")
+                            _vids = [{"url": _res["url"],
+                                      "file": str(_res.get("path") or "").split("/")[-1],
+                                      "path": _res.get("path")}]
+                        else:
+                            _text = (f"Maaf, video gagal dibuat: {_res.get('error', 'tidak diketahui')}\n"
+                                     "Coba lagi dengan prompt yang lebih sederhana.")
+                            _vids = []
+                        try:
+                            with MESSAGES_LOCK:
+                                _db_v = json.loads(MESSAGES_FILE.read_text()) if MESSAGES_FILE.exists() else {}
+                                _msg_v = {"role": "assistant", "content": _text,
+                                          "think": "Perintah /video — hasil generate video async."}
+                                if _vids:
+                                    _msg_v["videos"] = _vids
+                                _db_v.setdefault(_chat, []).append(_msg_v)
+                                _db_v[_chat] = _db_v[_chat][-100:]
+                                MESSAGES_FILE.write_text(json.dumps(_db_v, indent=2))
+                        except Exception as _e:
+                            print(f"[video] simpan hasil ke chat gagal: {_e}")
+                        if _res.get("ok") and _res.get("path"):
+                            try:
+                                import telegram_gateway as _tg
+                                _p = Path(__file__).parent.parent / _res["path"]
+                                _tg.send_video_file(_p, caption=f"🎬 \"{_prompt[:200]}\"")
+                            except Exception as _e:
+                                print(f"[video] kirim Telegram gagal: {_e}")
+
+                    # LOKA-2-F5 (a): tulis pesan user ke riwayat DULU,
+                    # sebelum job dimulai — supaya hasil yang gagal
+                    # cepat tidak mendahului perintahnya di riwayat.
+                    with MESSAGES_LOCK:
+                        _db_vu = json.loads(MESSAGES_FILE.read_text()) if MESSAGES_FILE.exists() else {}
+                        if chat_id not in _db_vu:
+                            _db_vu[chat_id] = []
+                        if action == "regenerate" and _db_vu[chat_id] and _db_vu[chat_id][-1]["role"] == "assistant":
+                            _db_vu[chat_id].pop()
+                        if action != "regenerate":
+                            _db_vu[chat_id].append({"role": "user", "content": msg})
+                        _db_vu[chat_id] = _db_vu[chat_id][-100:]
+                        MESSAGES_FILE.write_text(json.dumps(_db_vu, indent=2))
+                    _v_user_written = True
+                    try:
+                        _v_started = _vg.start_video_job(
+                            _v_prompt, duration=_v_dur, aspect_ratio=_v_rasio,
+                            model=_v_model, chat_id=chat_id, on_done=_v_on_done,
+                            ready_event=_v_ready)
+                    except Exception as _e:
+                        _v_started = {"ok": False, "error": f"gagal: {_e}"}
+                    if not _v_started.get("ok"):
+                        # F11/F8: job ditolak (sudah 2 video berjalan /
+                        # model tidak valid) — balas penolakannya, bukan
+                        # "lagi dibuat".
+                        _v_reply = (f"Maaf, video tidak bisa dibuat: "
+                                    f"{_v_started.get('error', 'tidak diketahui')}")
+                    else:
+                        _v_reply = (f"🎬 Video lagi dibuat ({_v_started['duration']} detik, "
+                                    f"rasio {_v_started['aspect_ratio']}) — biasanya jadi dalam 1–6 menit.\n"
+                                    f"\"{_v_prompt}\"\n"
+                                    "Hasilnya akan muncul sendiri di chat ini (dan Telegram) begitu selesai.")
+                # Simpan ke riwayat lalu balas langsung — tanpa memanggil provider.
+                with MESSAGES_LOCK:
+                    _db_v = json.loads(MESSAGES_FILE.read_text()) if MESSAGES_FILE.exists() else {}
+                    if chat_id not in _db_v:
+                        _db_v[chat_id] = []
+                    if not _v_user_written:
+                        if action == "regenerate" and _db_v[chat_id] and _db_v[chat_id][-1]["role"] == "assistant":
+                            _db_v[chat_id].pop()
+                        if action != "regenerate":
+                            _db_v[chat_id].append({"role": "user", "content": msg})
+                    _db_v[chat_id].append({"role": "assistant", "content": _v_reply,
+                                           "think": "Perintah /video — generate video async, tanpa LLM."})
+                    _db_v[chat_id] = _db_v[chat_id][-100:]
+                    MESSAGES_FILE.write_text(json.dumps(_db_v, indent=2))
+                    _history_v = _db_v[chat_id]
+                # LOKA-2-F5 (b): baru sekarang on_done boleh menulis
+                # hasil (worker menunggu event ini, maks 30 dtk).
+                _v_ready.set()
+                self._send_json({
+                    "reply": _v_reply,
+                    "choices": [{"message": {"role": "assistant", "content": _v_reply,
+                                             "think": "Perintah /video — generate video async, tanpa LLM."}}],
+                    "usage": {},
+                    "project": None,
+                    "skill": "video",
+                    "skills": ["video"],
+                    "mode": _mode,
+                    "files_read": [],
+                    "browser_steps": [],
+                    "fetch_steps": [],
+                    "shots": [],
+                    "images": [],
+                    "videos": [],
+                    # LOKA-2-F1: job_id untuk polling status
+                    # (GET /api/video/job/<job_id>); null kalau job
+                    # tidak dimulai. "videos": [] tetap [] — job
+                    # belum selesai saat balasan ini dikirim.
+                    "video_job_id": _v_started.get("job_id") if _v_started and _v_started.get("ok") else None,
+                    "history": _history_v
+                })
+                return
+
+            # Perintah lokal /buka — buka aplikasi yang diizinkan di HP
+            # lewat ADB. Ditangani server-side tanpa LLM (tidak memakai
+            # provider chat, tidak memakai kuota token). Format:
+            # /buka <nama aplikasi> — nama/id boleh sebagian asal unik.
+            # "/buka" harus utuh atau diikuti spasi — "/bukalapak" bukan
+            # perintah ini (LOKA-3-F20).
+            # TIDAK langsung meluncurkan: balasan membawa field terstruktur
+            # "adb_launch"; Web UI menampilkan kartu persetujuan (toolKey
+            # 'adb', High Risk) dan baru meluncurkan setelah user menyetujui
+            # (POST /api/adb/launch). Di Telegram hanya teks ini yang sampai
+            # — peluncuran harus disetujui dari Web UI Loka.
+            # Plugin ADB: /buka hanya diintersepsi kalau plugin terpasang;
+            # kalau dicopot, pesan jatuh ke alur chat LLM normal.
+            try:
+                import plugins as _plg_buka
+                _buka_enabled = _plg_buka.is_installed("adb")
+            except Exception:
+                _buka_enabled = False
+            if isinstance(msg, str) and _buka_enabled and (msg.strip() == "/buka" or msg.strip().startswith("/buka ")):
+                import adb_apps as _adb
+                _b_query = msg.strip()[len("/buka"):].strip()
+                _b_apps = _adb.load_apps()
+                _b_launch = None
+                if not _b_query:
+                    if _b_apps:
+                        _b_reply = ("Cara pakai: /buka <nama aplikasi>\n"
+                                    "Aplikasi yang boleh dibuka:\n" +
+                                    "\n".join("- %s" % a["name"] for a in _b_apps))
+                    else:
+                        _b_reply = ("Belum ada aplikasi yang diizinkan.\n"
+                                    "Tambahkan dulu di Pengaturan > Aplikasi HP (ADB): "
+                                    "nama + nama paket Android (mis. com.spotify.music).")
+                else:
+                    _b_found, _b_cand = _adb.find_app(_b_apps, _b_query)
+                    if _b_found:
+                        _b_launch = {"app": _b_found}
+                        _b_reply = ("Siap membuka %s (%s).\n"
+                                    "Setujui peluncurannya di kartu persetujuan "
+                                    "(Web UI Loka)." % (_b_found["name"], _b_found["package"]))
+                    elif _b_cand:
+                        _b_reply = ("Ada beberapa yang cocok dengan \"%s\":\n" % _b_query +
+                                    "\n".join("- %s" % a["name"] for a in _b_cand) +
+                                    "\nKetik /buka <nama lengkapnya>.")
+                    else:
+                        _b_reply = ("Tidak ada aplikasi \"%s\" di daftar yang diizinkan." % _b_query)
+                        if _b_apps:
+                            _b_reply += ("\nYang boleh dibuka:\n" +
+                                        "\n".join("- %s" % a["name"] for a in _b_apps))
+                        else:
+                            _b_reply += ("\nBelum ada aplikasi yang diizinkan — tambahkan dulu "
+                                         "di Pengaturan > Aplikasi HP (ADB).")
+                with MESSAGES_LOCK:
+                    _db_b = json.loads(MESSAGES_FILE.read_text()) if MESSAGES_FILE.exists() else {}
+                    if chat_id not in _db_b:
+                        _db_b[chat_id] = []
+                    if action == "regenerate" and _db_b[chat_id] and _db_b[chat_id][-1]["role"] == "assistant":
+                        _db_b[chat_id].pop()
+                    if action != "regenerate":
+                        _db_b[chat_id].append({"role": "user", "content": msg})
+                    _db_b[chat_id].append({"role": "assistant", "content": _b_reply,
+                                           "think": "Perintah /buka — buka aplikasi via ADB (persetujuan Web UI)."})
+                    _db_b[chat_id] = _db_b[chat_id][-100:]
+                    MESSAGES_FILE.write_text(json.dumps(_db_b, indent=2))
+                    _history_b = _db_b[chat_id]
+                self._send_json({
+                    "reply": _b_reply,
+                    "choices": [{"message": {"role": "assistant", "content": _b_reply,
+                                             "think": "Perintah /buka — buka aplikasi via ADB (persetujuan Web UI)."}}],
+                    "usage": {},
+                    "project": None,
+                    "skill": "adb",
+                    "skills": ["adb"],
+                    "mode": _mode,
+                    "files_read": [],
+                    "browser_steps": [],
+                    "fetch_steps": [],
+                    "shots": [],
+                    "images": [],
+                    "videos": [],
+                    "adb_launch": _b_launch,
+                    "history": _history_b
+                })
+                return
+
             # Update memory stats (hitung pesan user, bukan jumlah sesi)
             try:
                 from mem import load as mem_load, save as mem_save
@@ -994,9 +1876,11 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 import plugins as _ca
                 _browser_enabled = _ca.is_installed("browser")
                 _webfetch_enabled = _ca.is_installed("webfetch")
+                _adb_enabled = _ca.is_installed("adb")
             except Exception:
                 _browser_enabled = False
                 _webfetch_enabled = False
+                _adb_enabled = False
             # Auto-skill: tebak skill dari isi pesan kalau user tidak
             # memanggil skill lewat /slug. Aturan sengaja sempit supaya
             # tidak salah aktif:
@@ -1009,6 +1893,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
             #   membangun, persona-agent yang mengatur gayanya.
             def _detect_auto_skills(_msg, _has_folder):
                 _m = (_msg or "")
+                if re.search(
+                        r"\b(buka|bukakan|jalankan|nyalakan)\b.{0,40}\b(aplikasi|app)\b",
+                        _m, re.IGNORECASE | re.DOTALL):
+                    return ["adb"] if _adb_enabled else []
                 _build_verbs = re.search(
                     r"\b(buat|buatkan|bikin|bikinin|tambah|tambahkan|ubah|perbaiki|betulkan|hapus|edit|buatlah)\b", _m, re.IGNORECASE)
                 _build_nouns = re.search(
@@ -1072,12 +1960,28 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     continue
                 if _n == "webfetch" and not _webfetch_enabled:
                     continue
+                if _n == "adb" and not _adb_enabled:
+                    continue
                 try:
                     from skills import load_skill
                     _t = load_skill(_n)
                 except Exception:
                     _t = ""
                 if _t:
+                    if _n == "adb":
+                        # Tempel daftar aplikasi yang boleh dibuka supaya
+                        # model tidak mengarang nama/paket aplikasi.
+                        try:
+                            import adb_apps as _adb_ls
+                            _ls = _adb_ls.load_apps()
+                            if _ls:
+                                _t += ("\n\nAplikasi yang boleh dibuka (hanya ini):\n" +
+                                       "\n".join("- %s (id: %s, paket: %s)" % (a["name"], a["id"], a["package"]) for a in _ls))
+                            else:
+                                _t += ("\n\nBelum ada aplikasi yang diizinkan — minta user "
+                                       "menambahkannya dulu di Pengaturan > Aplikasi HP (ADB).")
+                        except Exception:
+                            pass
                     _skill_texts.append((_n, _t))
             _skill_names = [n for n, _ in _skill_texts]
             if _skill_texts:
@@ -1584,7 +2488,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 self._json({"error": "cron tidak valid: 5 kolom menit jam tgl bln hari, dukung */n dan rentang"}, 400)
                 return
             urls = [u.strip() for u in (body.get("rss_urls") or []) if u.strip()]
-            if not urls:
+            template = (body.get("template") or "ai").strip()
+            if template not in ("ai", "garapan", "ai_pintar", "harga"):
+                template = "ai"
+            if not urls and template not in ("ai_pintar", "harga"):
                 self._json({"error": "isi minimal 1 URL RSS"}, 400)
                 return
             try:
@@ -1592,9 +2499,6 @@ class GatewayHandler(BaseHTTPRequestHandler):
             except Exception:
                 limit = 5
             limit = max(1, min(limit, 20))
-            template = (body.get("template") or "ai").strip()
-            if template not in ("ai", "garapan"):
-                template = "ai"
             slug = _re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "workflow-baru"
             workflows = workflow_runner.load_workflows()
             if slug in workflows:
@@ -1604,18 +2508,28 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 while slug in workflows:
                     slug = f"{base_slug}-{workflow_runner.now_wib().strftime('%H%M%S')}-{_n}"
                     _n += 1
-            steps = [{"type": "schedule", "name": "Schedule Trigger", "cron": cron}]
-            for i, u in enumerate(urls):
-                steps.append({"type": "rss", "name": f"RSS — Sumber {i + 1}", "url": u})
-            steps.append({"type": "merge", "name": "Merge — Gabung RSS"})
-            if template == "garapan":
-                steps.append({"type": "score", "name": "Filter & Skor Garapan", "limit": limit})
+            if template == "ai_pintar":
+                # Rantai flagship dari builder yang sama dengan file
+                # riset-ai-pintar.json (tanpa urls -> 2 feed default).
+                steps = workflow_runner.build_ai_pintar_steps(cron, urls, limit)
+            elif template == "harga":
+                # Rantai flagship dari builder yang sama dengan file
+                # pantau-harga-kripto.json (tanpa ids -> 3 koin default).
+                ids = [str(x).strip() for x in (body.get("ids") or []) if str(x).strip()]
+                steps = workflow_runner.build_harga_steps(cron, ids)
             else:
-                steps.append({"type": "dedupe_top", "name": f"Pilih Top {limit}", "limit": limit})
-            steps.append({"type": "format", "name": "Format Digest", "template": template})
-            steps.append({"type": "telegram", "name": "Telegram — Kirim Digest"})
-            steps.append({"type": "csv", "name": "Backlog CSV"})
-            steps.append({"type": "file", "name": "Simpan Digest", "file": f"digest-{slug}.txt"})
+                steps = [{"type": "schedule", "name": "Schedule Trigger", "cron": cron}]
+                for i, u in enumerate(urls):
+                    steps.append({"type": "rss", "name": f"RSS — Sumber {i + 1}", "url": u})
+                steps.append({"type": "merge", "name": "Merge — Gabung RSS"})
+                if template == "garapan":
+                    steps.append({"type": "score", "name": "Filter & Skor Garapan", "limit": limit})
+                else:
+                    steps.append({"type": "dedupe_top", "name": f"Pilih Top {limit}", "limit": limit})
+                steps.append({"type": "format", "name": "Format Digest", "template": template})
+                steps.append({"type": "telegram", "name": "Telegram — Kirim Digest"})
+                steps.append({"type": "csv", "name": "Backlog CSV"})
+                steps.append({"type": "file", "name": "Simpan Digest", "file": f"digest-{slug}.txt"})
             wf = {"id": slug, "name": name, "active": True, "steps": steps}
             WORKFLOW_DEFS_DIR.mkdir(parents=True, exist_ok=True)
             (WORKFLOW_DEFS_DIR / f"{slug}.json").write_text(
@@ -1670,6 +2584,120 @@ class GatewayHandler(BaseHTTPRequestHandler):
                                 s["name"] = f"Pilih Top {limit}"
                 except Exception:
                     pass
+            # Node baru: filter / llm / condition. Validasi ringan —
+            # nilai aneh diabaikan, bukan error (UI prompt bisa
+            # mengirim string kosong / angka yang salah ketik).
+            filt = body.get("filter") or {}
+            if isinstance(filt, dict):
+                for s in wf.get("steps", []):
+                    if s.get("type") == "filter":
+                        inc = filt.get("include")
+                        if isinstance(inc, list):
+                            s["include"] = [str(x) for x in inc if str(x).strip()]
+                        exc = filt.get("exclude")
+                        if isinstance(exc, list):
+                            s["exclude"] = [str(x) for x in exc if str(x).strip()]
+                        ms = filt.get("min_score")
+                        if isinstance(ms, (int, float)) and not isinstance(ms, bool):
+                            # F33: klem ke rentang skor runner (step_score:
+                            # airdrop 3 + testnet 3 + kyc 2 + promo 2 +
+                            # survey 2 + gratis/berbayar/claim 1 = maks 13).
+                            s["min_score"] = max(0, min(13, ms))
+                        break
+            llm_cfg = body.get("llm") or {}
+            if isinstance(llm_cfg, dict):
+                for s in wf.get("steps", []):
+                    if s.get("type") == "llm":
+                        for k in ("provider", "model", "prompt"):
+                            v = llm_cfg.get(k)
+                            if isinstance(v, str) and v.strip():
+                                s[k] = v.strip()
+                        break
+            cond = body.get("condition") or {}
+            if isinstance(cond, dict):
+                for s in wf.get("steps", []):
+                    if s.get("type") == "condition":
+                        nm = cond.get("name")
+                        if isinstance(nm, str) and nm.strip():
+                            old_name = s.get("name", "")
+                            s["name"] = nm.strip()
+                            # Nama flag berubah -> step lain yang
+                            # merujuk flag lama ("if"/"unless") ikut
+                            # pindah, supaya tidak jadi yatim.
+                            if old_name and old_name != s["name"]:
+                                for t in wf.get("steps", []):
+                                    if t.get("if") == old_name:
+                                        t["if"] = s["name"]
+                                    if t.get("unless") == old_name:
+                                        t["unless"] = s["name"]
+                        ms = cond.get("min_score")
+                        if isinstance(ms, (int, float)) and not isinstance(ms, bool):
+                            # F33: klem ke rentang skor runner (0-13,
+                            # lihat komentar di handler filter di atas).
+                            s["min_score"] = max(0, min(13, ms))
+                        break
+            # Node http: hanya ganti field yang dikirim. headers
+            # disimpan apa adanya (dict string->string); isi headers
+            # TIDAK PERNAH dikembalikan ke UI (lihat has_headers
+            # di summary). items_path "" = root, jadi string kosong
+            # diterima sebagai nilai sah, bukan "tidak dikirim".
+            http_cfg = body.get("http") or {}
+            if isinstance(http_cfg, dict):
+                for s in wf.get("steps", []):
+                    if s.get("type") == "http":
+                        url = http_cfg.get("url")
+                        if isinstance(url, str) and url.strip():
+                            s["url"] = url.strip()
+                        for k in ("items_path", "title_field", "link_field", "text_field"):
+                            v = http_cfg.get(k)
+                            if isinstance(v, str):
+                                s[k] = v.strip()
+                        m = http_cfg.get("method")
+                        if isinstance(m, str) and m.strip().upper() in ("GET", "POST"):
+                            s["method"] = m.strip().upper()
+                        hdrs = http_cfg.get("headers")
+                        if isinstance(hdrs, dict):
+                            s["headers"] = {str(k).strip(): str(v)
+                                            for k, v in hdrs.items()
+                                            if isinstance(k, str) and isinstance(v, str)
+                                            and k.strip() and str(v).strip()}
+                        break
+            # Susun ulang step (drag edge di diagram) + posisi node
+            # (drag node). "order" = permutasi index step lama -> urutan
+            # baru; divalidasi dulu, request ditolak utuh kalau bukan
+            # permutasi (tidak ada yang tersimpan).
+            if "order" in body:
+                steps = wf.get("steps", [])
+                order = body.get("order")
+                if (not isinstance(order, list) or len(order) != len(steps)
+                        or any(not isinstance(i, int) or isinstance(i, bool) for i in order)
+                        or sorted(order) != list(range(len(steps)))):
+                    self._json({"error": "order harus permutasi index step (0..n-1)"}, 400)
+                    return
+                # Susun ulang step, semua field step dipertahankan.
+                wf["steps"] = [steps[i] for i in order]
+                # LOKA-2-F39: layout di-remap SERVER-SIDE dari layout
+                # TERSIMPAN (bukan dari layout kiriman body — client
+                # tidak lagi dipercaya untuk remap; layout body yang
+                # ikut terkirim bersama order DIABAIKAN). Kunci lama i
+                # -> kunci baru = posisi i di order.
+                # LOKA-2-F43: hasil remap dibersihkan ulang.
+                old_layout = wf.get("layout") or {}
+                if isinstance(old_layout, dict) and old_layout:
+                    new_layout = {}
+                    for k, v in old_layout.items():
+                        try:
+                            i = int(k)
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        if 0 <= i < len(order):
+                            new_layout[str(order.index(i))] = v
+                    wf["layout"] = _wf_clean_layout(new_layout, len(wf.get("steps", [])))
+            elif "layout" in body:
+                # Layout kiriman UI (tanpa order) dipakai langsung
+                # setelah dibersihkan; layout {} = hapus posisi custom
+                # (kembali otomatis).
+                wf["layout"] = _wf_clean_layout(body.get("layout"), len(wf.get("steps", [])))
             wpath.write_text(json.dumps(wf, indent=2, ensure_ascii=False), encoding="utf-8")
             self._json({"ok": True, "workflow": _wf_workflow_summary(wf)})
         elif path.startswith("/api/plugins/"):
@@ -1680,7 +2708,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # file-file-nya ke project, baru dicatat di registry.
             import plugins as _plg
             _pid = path.split("/")[-1]
-            _action = (body.get("action") or "").strip()
+            # LOKA-4-F5: str() dulu — action int/list sebelumnya crash
+            # AttributeError di .strip() (kelas yang sama dengan
+            # LOKA-3-F1); pola yang sama dipakai handler adb apps.
+            _action = str(body.get("action") or "").strip()
             _entry = _plg.get_plugin(_pid)
             if _entry is None:
                 self._json({"error": "plugin tidak dikenal"}, 404)
@@ -1695,7 +2726,32 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 except ValueError as e:
                     self._json({"error": str(e)}, 502)
                     return
+                # LOKA-4-F12 (remote): verifikasi file hasil unduhan
+                # benar-benar ada sebelum dicatat terpasang.
+                _missing_remote = [
+                    f.get("path") for f in (_entry.get("files") or [])
+                    if isinstance(f, dict) and f.get("path")
+                    and not (Path(__file__).parent.parent / f["path"]).is_file()]
+                if _missing_remote:
+                    self._json({"error": "file plugin tidak ditemukan setelah diunduh: %s" % ", ".join(_missing_remote)}, 502)
+                    return
+            if _action == "install" and not _entry.get("remote"):
+                # LOKA-4-F12 (bawaan): jangan kembalikan ok:true palsu
+                # bila file kunci pluginnya terhapus dari paket.
+                _missing = _plg.missing_builtin_files(_pid)
+                if _missing:
+                    self._json({"error": "file plugin tidak ditemukan: %s — pasang ulang paket Loka" % ", ".join(_missing)}, 500)
+                    return
             _plg.set_installed(_pid, _action == "install")
+            if _action == "uninstall" and _pid == "adb":
+                # LOKA-4-F13: copot mereset state launch in-memory
+                # (cooldown + jendela per-kunci + launch berjalan) —
+                # SENGAJA, supaya pasang ulang mendapat state segar
+                # dan tidak mewarisi cooldown/jendela lama (<60 dtk).
+                with _MEDIA_STATE_LOCK:
+                    _ADB_LAST.clear()
+                    _ADB_KEY_WINDOW.clear()
+                    _ADB_RUNNING.clear()
             _all = _plg.list_plugins()
             _found = [p for p in _all if p["id"] == _pid]
             if not _found:
@@ -1728,6 +2784,107 @@ class GatewayHandler(BaseHTTPRequestHandler):
             cfg = chrome_android._coerce_config(cfg)
             chrome_android.save_config(cfg)
             self._json(cfg)
+        elif path == "/api/adb/apps":
+            # Kelola daftar aplikasi yang boleh dibuka. Body:
+            # {"action": "add", "app": {"id","name","package"}} atau
+            # {"action": "remove", "id": "<id>"}. Entri tidak valid
+            # ditolak (400) — tidak pernah tersimpan mentah. Baca-ubah-
+            # simpan di bawah satu lock supaya dua request bersamaan
+            # tidak saling menimpa (LOKA-3-F9).
+            import plugins as _plg_adb_apps_w
+            if not _plg_adb_apps_w.is_installed("adb"):
+                self._json({"error": "Plugin ADB belum terpasang. Pasang dari menu Plugin."}, 404)
+                return
+            import adb_apps as _adb_apps
+            _aa_action = str(body.get("action") or "").strip()
+            with _adb_apps.APPS_LOCK:
+                _aa_apps = _adb_apps.load_apps()
+                if _aa_action == "add":
+                    _aa_clean = _adb_apps.clean_app(body.get("app") or {})
+                    if not _aa_clean:
+                        self._json({"error": "aplikasi tidak valid — id huruf kecil/angka/-/_ , nama 1-80 karakter, paket Android mis. com.spotify.music"}, 400)
+                        return
+                    _aa_dup = next((a for a in _aa_apps if a["package"] == _aa_clean["package"] and a["id"] != _aa_clean["id"]), None)
+                    if _aa_dup:
+                        self._json({"error": "paket %s sudah ada di daftar sebagai %s" % (_aa_clean["package"], _aa_dup["name"])}, 400)
+                        return
+                    _aa_updated = any(a["id"] == _aa_clean["id"] for a in _aa_apps)
+                    if len(_aa_apps) >= _adb_apps.MAX_APPS and not _aa_updated:
+                        self._json({"error": "daftar penuh (maks %d aplikasi)" % _adb_apps.MAX_APPS}, 400)
+                        return
+                    _aa_apps = [a for a in _aa_apps if a["id"] != _aa_clean["id"]]
+                    _aa_apps.append(_aa_clean)
+                    self._json({"apps": _adb_apps.save_apps(_aa_apps), "updated": _aa_updated})
+                elif _aa_action == "remove":
+                    _aa_id = str(body.get("id") or "").strip().lower()
+                    _aa_apps = [a for a in _aa_apps if a["id"] != _aa_id]
+                    self._json({"apps": _adb_apps.save_apps(_aa_apps)})
+                else:
+                    self._json({"error": "action harus add atau remove"}, 400)
+        elif path == "/api/adb/launch":
+            # Luncurkan satu aplikasi dari daftar (hanya id yang ada di
+            # daftar — id asing ditolak). Dijeda 10 dtk per chat + kunci
+            # API, dan satu launch yang sedang berjalan memblokir launch
+            # berikutnya untuk identitas yang sama (LOKA-3-F2) — supaya
+            # dua request bersamaan tidak sama-sama lolos. Stempel jeda
+            # hanya ditulis kalau peluncuran BERHASIL; yang gagal boleh
+            # dicoba lagi langsung.
+            import plugins as _plg_adb_ln
+            if not _plg_adb_ln.is_installed("adb"):
+                self._json({"error": "Plugin ADB belum terpasang. Pasang dari menu Plugin."}, 404)
+                return
+            import adb_apps as _adb_ln
+            _al_id = str(body.get("app") or "").strip().lower()
+            _al_apps = _adb_ln.load_apps()
+            _al_found = next((a for a in _al_apps if a["id"] == _al_id), None)
+            if not _al_found:
+                self._json({"error": "aplikasi tidak ada di daftar yang diizinkan"}, 400)
+                return
+            _al_ident = self._media_identity(str(body.get("chat_id") or ""))
+            with _MEDIA_STATE_LOCK:
+                _al_now = time.monotonic()
+                _al_last = _ADB_LAST.get(_al_ident, 0)
+                if _al_ident in _ADB_RUNNING:
+                    self._json({"error": "masih ada peluncuran aplikasi yang berjalan untuk chat ini — tunggu sampai selesai dulu"}, 429)
+                    return
+                if _al_now - _al_last < _ADB_COOLDOWN_S:
+                    _al_wait = int(_ADB_COOLDOWN_S - (_al_now - _al_last)) + 1
+                    self._json({"error": "tunggu %d detik lagi sebelum membuka aplikasi berikutnya" % _al_wait}, 429)
+                    return
+                # Jendela per kunci API (LOKA-3-F3): rotasi chat_id tidak
+                # membuat bucket baru — maks 6 peluncuran per menit per
+                # kunci, apa pun chat_id-nya. Slot dicadangkan di sini
+                # dan dikembalikan kalau peluncuran gagal (finally).
+                _al_fp = _al_ident.split("|", 1)[1] if "|" in _al_ident else _al_ident
+                _al_win = [t for t in _ADB_KEY_WINDOW.get(_al_fp, []) if _al_now - t < _ADB_KEY_PERIOD_S]
+                if len(_al_win) >= _ADB_KEY_LIMIT:
+                    self._json({"error": "terlalu banyak peluncuran untuk kunci ini — tunggu sebentar sebelum membuka aplikasi lagi"}, 429)
+                    return
+                _al_win.append(_al_now)
+                _ADB_KEY_WINDOW[_al_fp] = _al_win
+                _ADB_RUNNING.add(_al_ident)
+            try:
+                _al_res = _adb_ln.launch_app(_al_found)
+            except Exception as _al_e:
+                _al_res = {"ok": False, "error": "gagal meluncurkan aplikasi: %s" % _al_e}
+            finally:
+                with _MEDIA_STATE_LOCK:
+                    _ADB_RUNNING.discard(_al_ident)
+                    if _al_res.get("ok"):
+                        _ADB_LAST[_al_ident] = time.monotonic()
+                        _prune_media_last_locked()
+                    else:
+                        # Gagal: kembalikan slot jendela per kunci.
+                        _al_w = _ADB_KEY_WINDOW.get(_al_fp, [])
+                        try:
+                            _al_w.remove(_al_now)
+                        except ValueError:
+                            pass
+                        if _al_w:
+                            _ADB_KEY_WINDOW[_al_fp] = _al_w
+                        elif _al_fp in _ADB_KEY_WINDOW:
+                            del _ADB_KEY_WINDOW[_al_fp]
+            self._json(_al_res)
         elif path == "/api/update/config":
             # Simpan repo GitHub untuk cek update (body: {"repo": "owner/nama"}).
             # Hanya kunci "repo" yang diterima; base_url tidak bisa diubah
@@ -1803,7 +2960,15 @@ def main():
     if API_KEY:
         print("Loka Muse: API key aktif (LOKA_API_KEY diset).")
     else:
-        print("PERINGATAN: LOKA_API_KEY tidak diset — /api/* terbuka untuk siapa pun di localhost.")
+        # LOKA-1-F35: peringatan KERAS saat start tanpa key — server
+        # tetap jalan (pemakaian normal paduka di Termux tidak boleh
+        # pecah), tapi pemilik harus tahu servernya terbuka.
+        print("PERINGATAN KERAS: LOKA_API_KEY tidak diset — server berjalan TANPA autentikasi!")
+        print("  Siapa pun yang bisa mencapai port ini bisa membaca/mengubah workflow, provider,")
+        print("  dan data Loka, serta mengunduh arsip backup. Bind saat ini hanya 127.0.0.1, jadi")
+        print("  risikonya rendah selama port tidak di-forward / server tidak di-bind 0.0.0.0.")
+        print("  Kunci server: set LOKA_API_KEY sebelum start, lalu kirim header X-Loka-Key")
+        print("  di tiap panggilan /api/* dan /backups/ (Web UI menyimpannya di localStorage).")
     # Only listen on localhost: binding 0.0.0.0 exposed /api/chat to anyone
     # on the same WiFi/hotspot with no auth at all.
     threading.Thread(target=_wf_scheduler_loop, daemon=True).start()
@@ -1811,11 +2976,21 @@ def main():
     # Gateway Telegram: aktif hanya kalau bot token + chat ID sudah diisi
     # di config Workflow; tanpa itu thread langsung berhenti (dormant).
     def _tg_loop():
-        try:
-            import telegram_gateway
-            telegram_gateway.run_gateway(port=PORT, api_key=API_KEY or "")
-        except Exception as e:
-            print(f"[telegram] gateway berhenti: {e}")
+        # LOKA-2-F14 (sisi server): exception dari run_gateway (mis.
+        # respons getUpdates bukan dict) TIDAK BOLEH membunuh thread
+        # gateway permanen — log + backoff eksponensial (5 dtk .. 5 mnt)
+        # + jalankan lagi. run_gateway yang kembali NORMAL (mis. token
+        # belum diisi -> dormant) tidak di-restart.
+        _backoff = 5
+        while True:
+            try:
+                import telegram_gateway
+                telegram_gateway.run_gateway(port=PORT, api_key=API_KEY or "")
+                return
+            except Exception as e:
+                print(f"[telegram] gateway berhenti: {e} — coba lagi dalam {_backoff} dtk")
+                time.sleep(_backoff)
+                _backoff = min(_backoff * 2, 300)
     threading.Thread(target=_tg_loop, daemon=True).start()
     server = ReuseServer(("127.0.0.1", PORT), GatewayHandler)
     print(f"Loka Muse running on port {PORT}")

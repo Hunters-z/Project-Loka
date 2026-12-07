@@ -55,6 +55,11 @@ def _load_file_skills():
                         creator = line.split(":", 1)[1].strip() or "Loka Muse"
                     elif low.startswith("source:"):
                         source = line.split(":", 1)[1].strip()
+        # F56: source hanya boleh URL http(s) — buang skema lain
+        # (mis. javascript:) supaya tidak pernah jadi tautan di UI.
+        _src = source.strip().lower()
+        if source and not (_src.startswith("http://") or _src.startswith("https://")):
+            source = ""
         if not desc:
             for line in body.splitlines():
                 line = line.strip()

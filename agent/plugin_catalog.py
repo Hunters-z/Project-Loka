@@ -15,6 +15,7 @@
 import json
 import re
 import time
+import urllib.parse
 import urllib.request
 import urllib.error
 from pathlib import Path
@@ -34,14 +35,79 @@ def _catalog_url(repo, base_url):
     return "%s/%s/main/%s" % (base_url.rstrip("/"), repo, CATALOG_NAME)
 
 
+def _catalog_host(base_url):
+    """Hostname tempat katalog resmi diambil (default
+    raw.githubusercontent.com). URL absolut file plugin hanya boleh
+    ke host ini (LOKA-2-F24)."""
+    try:
+        return (urllib.parse.urlparse(base_url).hostname or "").lower()
+    except Exception:
+        return ""
+
+
+def _split_absolute_url(url):
+    """(is_absolute, host) — absolut = http(s)://... atau
+    scheme-relative //host/... . Skema lain (ftp:, file:, ...) bukan
+    absolut di sini, tapi ditolak terpisah di bawah."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except Exception:
+        return False, ""
+    if parsed.scheme.lower() in ("http", "https"):
+        return True, (parsed.hostname or "").lower()
+    if not parsed.scheme and parsed.netloc:
+        return True, (parsed.hostname or "").lower()
+    return False, ""
+
+
 def _resolve_file_url(url, repo, base_url):
-    if url.startswith(("http://", "https://")):
+    """URL file plugin -> URL unduhan. URL relatif diselesaikan ke
+    repo katalog resmi; URL absolut HANYA diizinkan bila host-nya sama
+    dengan host katalog (LOKA-2-F24) — katalog yang terkompromi tidak
+    bisa lagi mengarahkan unduhan file plugin ke host arbitrer.
+    Raise ValueError kalau ditolak."""
+    absolute, host = _split_absolute_url(url)
+    if absolute:
+        allowed = _catalog_host(base_url)
+        if not allowed or host != allowed:
+            raise ValueError(
+                "URL file plugin ditolak: host %r di luar katalog resmi "
+                "(hanya %s yang diizinkan)" % (host or "-", allowed or "-"))
+        if not url.lower().startswith(("http://", "https://")):
+            # Scheme-relative ke host katalog -> normalisasi ke https.
+            return "https:" + url
         return url
+    if urllib.parse.urlparse(url).scheme:
+        raise ValueError(
+            "URL file plugin ditolak: skema tidak diizinkan (%s)"
+            % urllib.parse.urlparse(url).scheme)
     return "%s/%s/main/%s" % (base_url.rstrip("/"), repo, url.lstrip("/"))
 
 
-def validate_entry(raw):
-    """Normalisasi satu entri katalog; tidak valid -> None."""
+def _valid_install_path(path):
+    """True bila path aman ditulis ke project: relatif (bukan absolut),
+    tanpa segmen '..', di bawah _ALLOWED_DIRS, dan ekstensi di
+    _ALLOWED_EXTS. Satu-satunya sumber kebenaran aturan path — dipakai
+    validate_entry() dan install_remote() (LOKA-4-F11)."""
+    if not isinstance(path, str):
+        return False
+    p = path.strip().replace("\\", "/")
+    if not p or p.startswith("/") or ".." in p.split("/"):
+        return False
+    if not p.startswith(_ALLOWED_DIRS):
+        return False
+    if not p.endswith(_ALLOWED_EXTS):
+        return False
+    return True
+
+
+def validate_entry(raw, allowed_host=None):
+    """Normalisasi satu entri katalog; tidak valid -> None.
+    allowed_host (hostname katalog resmi): kalau diisi, file dengan
+    URL absolut ke host lain DIBUANG dari entri (bukan cuma dicatat)
+    — lapis pertama F24; lapis kedua ada di _resolve_file_url saat
+    install (raise). Tanpa allowed_host, perilaku lama dipertahankan
+    (pemanggil lama yang tidak tahu host katalog)."""
     if not isinstance(raw, dict):
         return None
     pid = str(raw.get("id") or "").strip()
@@ -56,12 +122,14 @@ def validate_entry(raw):
         url = str(f.get("url") or "").strip()
         if not path or not url:
             continue
-        if path.startswith("/") or ".." in path.split("/"):
+        if not _valid_install_path(path):
             continue
-        if not path.startswith(_ALLOWED_DIRS):
-            continue
-        if not path.endswith(_ALLOWED_EXTS):
-            continue
+        if allowed_host:
+            absolute, host = _split_absolute_url(url)
+            if absolute and host != str(allowed_host).lower():
+                continue
+            if not absolute and urllib.parse.urlparse(url).scheme:
+                continue
         files.append({"path": path, "url": url})
     return {
         "id": pid,
@@ -84,6 +152,17 @@ def _load_cache_file():
     try:
         d = json.loads(CACHE_FILE.read_text())
         if isinstance(d, dict) and isinstance(d.get("plugins"), list):
+            # LOKA-4-F11 (nuansa koordinator): cache bisa dirusak di
+            # disk — jalankan tiap entri lewat validate_entry() (tanpa
+            # allowed_host, validasi path/id saja) dan buang yang
+            # tidak lolos, supaya path jahat tidak sampai ke
+            # install_remote.
+            cleaned = []
+            for entry in d["plugins"]:
+                v = validate_entry(entry)
+                if v:
+                    cleaned.append(v)
+            d["plugins"] = cleaned
             return d
     except Exception:
         pass
@@ -124,7 +203,9 @@ def fetch_catalog(force=False):
     plugins = []
     if isinstance(raw, dict):
         for entry in (raw.get("plugins") or [])[:50]:
-            v = validate_entry(entry)
+            # LOKA-2-F24: teruskan host katalog resmi supaya entri
+            # dengan URL absolut ke host asing dibuang di sini.
+            v = validate_entry(entry, allowed_host=_catalog_host(base_url))
             if v:
                 plugins.append(v)
     result = {"repo": repo, "plugins": plugins,
@@ -143,15 +224,30 @@ def catalog_entries(force=False):
 def install_remote(entry):
     """Unduh file-file plugin katalog ke project.
 
-    Semua file diunduh dulu dan divalidasi; kalau satu saja gagal,
-    tidak ada file yang ditulis. Mengembalikan daftar path yang ditulis.
+    Semua file divalidasi path-nya dulu, lalu diunduh dan divalidasi;
+    kalau satu saja gagal, tidak ada file yang ditulis. Menimpa file
+    yang sudah ada dan isinya berbeda menyimpan salinan lama sebagai
+    .bak di samping file (LOKA-4-F10); isi sama -> tanpa .bak.
+    Mengembalikan daftar path yang ditulis.
     """
     import update_check as _upd
     cfg = _upd.load_config()
     base_url = cfg.get("base_url", _upd.DEFAULT_BASE_URL)
     repo = cfg.get("repo", "")
+    # LOKA-4-F11: validasi path DI SINI sebelum menulis apa pun —
+    # entri mentah (bukan dari validate_entry) tidak boleh lolos
+    # traversal. Normalisasi sama seperti validate_entry.
+    files = []
+    for f in (entry.get("files") or []):
+        if not isinstance(f, dict):
+            raise ValueError("entri file plugin tidak valid")
+        path = str(f.get("path") or "").strip().replace("\\", "/")
+        url = str(f.get("url") or "").strip()
+        if not path or not url or not _valid_install_path(path):
+            raise ValueError("path file plugin ditolak: %r" % (path or "-"))
+        files.append({"path": path, "url": url})
     downloaded = []
-    for f in entry.get("files", []):
+    for f in files:
         url = _resolve_file_url(f["url"], repo, base_url)
         req = urllib.request.Request(
             url, headers={"User-Agent": "Loka-Muse-plugin-install"})
@@ -171,6 +267,18 @@ def install_remote(entry):
     for path, text in downloaded:
         dest = BASE_DIR / path
         dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            # LOKA-4-F10: backup isi lama bila berbeda dengan yang
+            # diunduh (pola save_registry di plugins.py).
+            try:
+                old = dest.read_bytes()
+            except Exception:
+                old = None
+            if old is not None and old != text.encode("utf-8"):
+                try:
+                    dest.with_suffix(dest.suffix + ".bak").write_bytes(old)
+                except Exception:
+                    pass
         dest.write_text(text, encoding="utf-8")
         written.append(path)
     return written

@@ -1,0 +1,87 @@
+{
+  "id": "riset-ai-pintar",
+  "name": "Riset AI Pintar",
+  "active": true,
+  "steps": [
+    {
+      "type": "schedule",
+      "name": "Schedule Trigger — 07:30 WIB",
+      "cron": "30 7 * * *"
+    },
+    {
+      "type": "rss",
+      "name": "RSS — TechCrunch AI",
+      "url": "https://techcrunch.com/category/artificial-intelligence/feed/"
+    },
+    {
+      "type": "rss",
+      "name": "RSS — MIT Tech Review AI",
+      "url": "https://www.technologyreview.com/topic/artificial-intelligence/feed/"
+    },
+    {
+      "type": "merge",
+      "name": "Merge — Gabung RSS"
+    },
+    {
+      "type": "filter",
+      "name": "Filter — Lewati Topik Non-AI",
+      "exclude": [
+        "crypto",
+        "bitcoin",
+        "saham",
+        "lowongan",
+        "giveaway"
+      ]
+    },
+    {
+      "type": "score",
+      "name": "Skor & Pilih Top 5",
+      "limit": 5
+    },
+    {
+      "type": "webfetch",
+      "name": "Ambil Isi Artikel",
+      "limit": 5,
+      "max_chars": 4000
+    },
+    {
+      "type": "llm",
+      "name": "Ringkas dengan AI",
+      "max_items": 5
+    },
+    {
+      "type": "condition",
+      "name": "layak_kirim",
+      "has_summary": true
+    },
+    {
+      "type": "format",
+      "name": "Format Digest",
+      "template": "ai"
+    },
+    {
+      "type": "telegram",
+      "name": "Telegram — Kirim Digest",
+      "if": "layak_kirim"
+    },
+    {
+      "type": "csv",
+      "name": "Backlog CSV",
+      "file": "riset-ai-pintar-backlog.csv",
+      "columns": [
+        "tanggal",
+        "judul",
+        "link",
+        "sumber",
+        "skor",
+        "risiko",
+        "status"
+      ]
+    },
+    {
+      "type": "file",
+      "name": "Simpan Digest",
+      "file": "digest-riset-ai-pintar.txt"
+    }
+  ]
+}

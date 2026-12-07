@@ -1,1 +1,16 @@
-{"default": []}
+{
+  "workflow": [
+    {
+      "role": "assistant",
+      "content": "\ud83d\udccb Daftar \u2014 Minggu, 6 Desember 2026\n\n1. bitcoin\nusd: 44008, usd_24h_change: -2.4393965449569333\n\n2. ethereum\nusd: 1399.67, usd_24h_change: -0.7157196577665306\n\n3. solana\nusd: 59.04, usd_24h_change: 2.404435991335144",
+      "workflow": "Pantau Harga Kripto",
+      "time": "06 Dec 15:53"
+    },
+    {
+      "role": "assistant",
+      "content": "\ud83d\udcb0 Garapan \u2014 Minggu, 6 Desember 2026\n\nTidak ada item baru dari Google Alerts hari ini.",
+      "workflow": "Garapan \u2014 Digest Airdrop, KYC & Survey Harian",
+      "time": "06 Dec 18:12"
+    }
+  ]
+}

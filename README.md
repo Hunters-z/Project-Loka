@@ -1,6 +1,6 @@
 # Loka Muse — Agen AI Ringan (Python Stdlib)
 
-**Versi 1.1.0** (28 November 2026).
+**Versi 1.2.0** (7 Desember 2026).
 
 > English version: [README.en.md](README.en.md)
 
@@ -10,9 +10,6 @@ meneruskan chat ke provider API yang OpenAI-compatible — langsung ke
 Groq, OpenRouter, Gemini, DeepSeek, dan sejenisnya, atau lewat
 9router-nano (opsional, untuk multi-provider). Semua pengaturan lewat
 Web UI di `http://127.0.0.1:8088`.
-
-> Dibangun dari basis open-source yang sudah diperbaiki dan
-> dikembangkan lebih lanjut.
 
 ## Daftar isi
 
@@ -49,22 +46,16 @@ cd Project-Loka
 Atau unduh ZIP dari https://github.com/Hunters-z/Project-Loka lalu
 ekstrak.
 
-### 2. Syarat
-
-- Python 3 (stdlib saja, tanpa `pip install`).
-- Provider API yang OpenAI-compatible (langsung, atau lewat
-  9router-nano — lihat bagian tambahan di bawah).
-
-### 3. Buat API key (sekali saja)
+### 2. Buat API key (sekali saja)
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(24))"
 ```
 
-### 4. Jalankan server
+### 3. Jalankan server
 
 ```bash
-LOKA_API_KEY='key-dari-langkah-3' LOKA_PORT=8088 python3 agent/server.py
+LOKA_API_KEY='key-dari-langkah-2' LOKA_PORT=8088 python3 agent/server.py
 ```
 
 Server hanya listen di `127.0.0.1:8088` — akses dari luar butuh SSH
@@ -77,11 +68,11 @@ tunnel atau reverse proxy sendiri.
 > tetap jalan di latar belakang (memasang wake lock otomatis) — lihat
 > "Pemecahan masalah" di bawah.
 
-### 5. Buka Web UI
+### 4. Buka Web UI
 
 Buka `http://127.0.0.1:8088` dan masukkan key yang sama saat diminta.
 
-### 6. Tambah provider langsung
+### 5. Tambah provider langsung
 
 Tambah provider di Web UI (atau di `data/providers.json`):
 
@@ -99,7 +90,7 @@ otomatis kalau satu gagal (termasuk 429/kuota).
 
 9router-nano adalah router ringan TAMBAHAN (opsional) — berguna kalau
 mau me-route banyak provider lewat satu endpoint. Loka tetap jalan
-tanpa nano (cukup langkah 6 di atas).
+tanpa nano (cukup langkah 5 di atas).
 
 Untuk mengunduh, build, dan menjalankan nano, ikuti Quick start di
 repo-nya: https://github.com/Hunters-z/9Router-nano (build butuh
@@ -205,9 +196,10 @@ update hilang setelah cek ulang.
 
 ### Catatan
 
-Rilis perbaikan UI terbaru ini tetap versi 1.1.0, jadi badge update
-TIDAK muncul untuknya — update kali ini manual via `git pull`. Mulai
-rilis berikutnya yang menaikkan nomor versi, badge akan muncul seperti
+Perubahan sejak 1.1.0 (workflow v2, /gambar + /video + /suara, chip
+baru, perbaikan audit, konektor ADB `/buka`, ADB jadi plug-in yang
+bisa dicopot, whitelist `adb`) kini dirilis sebagai versi 1.2.0, jadi
+badge update MUNCUL untuk pengguna 1.1.0 — update via `git pull` seperti
 biasa.
 
 ## Pemecahan masalah
@@ -253,9 +245,9 @@ Diukur: Loka sendiri hanya menambah ~5 ms per chat — waktunya habis
 di jaringan/provider (internet ke Gemini, atau hop 9router-nano bila
 dipakai). Pastikan server tidak sedang dibekukan Android (lihat
 bagian di atas) dan provider yang dipakai memang merespons; tombol
-"Test API" di pengaturan provider menampilkan latensi asli provider.
+"Tes API" di pengaturan provider menampilkan latensi asli provider.
 Endpoint Gemini native (`.../v1beta` tanpa `/openai`) kini jalan di
-chat seperti di Test API (sebelumnya 404 — sudah diperbaiki);
+chat seperti di Tes API (sebelumnya 404 — sudah diperbaiki);
 endpoint OpenAI-compatible `.../v1beta/openai` tetap jalan. Bila
 provider tidak merespons sama sekali (mis. router beku), Loka gagal
 cepat ~10 detik lalu pindah ke provider berikutnya; provider lambat
@@ -303,17 +295,32 @@ sama seperti endpoint `/api` lain.
 - Mode eksekusi: **Chat** (jawab sekali, tanpa alat), **Research**
   (alat web saja), **Autonomous** (putaran penuh semua alat).
 
+### Bahasa Antarmuka (Indonesia / English)
+
+- Ganti bahasa di **Pengaturan → Agent Behavior & Reasoning → Bahasa
+  Antarmuka** (tombol "ID" / "EN") — seketika, tanpa reload. Pilihan
+  tersimpan di browser (`localStorage` `loka_lang`) dan bertahan setelah
+  reload.
+- Yang diterjemahkan: menu, tombol, label, placeholder, pesan toast,
+  dialog konfirmasi/prompt, dan tab Workflow. Yang TIDAK diterjemahkan
+  (sengaja): isi chat dari model, deskripsi skill, digest workflow, serta
+  nama project, workflow, dan provider.
+
 ### Skill
 
-Skill dari file `data/skills/*.md`, dibaca progresif. 3 skill bawaan:
+Skill dari file `data/skills/*.md`, dibaca progresif. 7 skill bawaan (selama plug-in ADB terpasang):
 
 | Skill | Pakai | Fungsi | Pembuat |
 |---|---|---|---|
 | `coding` | otomatis / `/coding` | Baca + edit file project | Loka Muse |
 | `persona-agent` | `/persona-agent` | Membangun fitur: pahami → baca file → rencana singkat → patch per baris → laporkan + cara tes | Loka Muse |
 | `workflow-digest` | otomatis | Cara kerja digest RSS + workflow | Loka Muse |
+| `gambar` | `/gambar <prompt>` | Buat gambar dari teks (OpenRouter/Gemini, fallback Pollinations gratis) | Loka Muse |
+| `video` | `/video <prompt>` | Buat video pendek dari teks (Gemini Veo/OpenRouter) | Loka Muse |
+| `voice-generation` | `/suara <teks>` | Bacakan teks jadi suara (Gemini/OpenRouter/Groq, fallback Microsoft Edge TTS gratis) | Loka Muse |
+| `adb` | `/buka <nama aplikasi>` | Buka aplikasi yang diizinkan di HP lewat ADB | Loka Muse |
 
-Plus `browser` dan `webfetch` kalau pluginnya dipasang (keduanya buatan Loka Muse).
+`adb`, `browser`, dan `webfetch` adalah skill dari plugin (ketiganya buatan Loka Muse). `adb` terpasang bawaan — bisa dicopot dari menu Plugin; `browser` dan `webfetch` harus dipasang dulu.
 
 Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai bentuk penghargaan:
 
@@ -334,6 +341,34 @@ Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai 
   eksplisit `/slug` selalu menang dan tunggal.
 - **Loka Agent**: satu agent bawaan (persona-agent + ponytail + caveman).
 
+### Gambar (`/gambar`)
+
+- Buat gambar dari teks: `/gambar <prompt> [--ukuran 1024x1024]` — ditangani server tanpa LLM dan tanpa kuota token chat. Hasil tampil di chat (Web UI + Telegram) dan tersimpan di `data/images/<tanggal>/`.
+- Backend berurutan: **OpenRouter** (model default `google/gemini-2.5-flash-image`) → **Gemini** via endpoint OpenAI-compatible (model default `gemini-2.5-flash-image`) → **Pollinations** gratis (model `flux`, tanpa key) kalau keduanya tidak tersedia/gagal. Watermark kecil Pollinations tetap muncul di hasil gratis. Backend yang dipakai selalu dilaporkan di balasan.
+- Batas: hasil PNG/JPG; tidak bisa mengedit gambar yang sudah ada; wajah orang nyata jangan dibuat/diedit tanpa foto referensi. Prompt maks 1000 karakter (lebih dari itu ditolak, bukan dipotong); maks 1 gambar per 30 detik per chat dan maks 2 gambar dibuat bersamaan. Kalau hasilnya dari Pollinations gratis, balasan menuliskan itu secara eksplisit (prompt terkirim ke pihak ketiga). Chip **Gambar** di bawah kotak chat mengisi `/gambar ` ke kotak chat — tinggal ketik deskripsi lalu kirim. Gambar di `data/images/` dihapus otomatis setelah 30 hari. Satu `/gambar` dibatasi total 300 detik (semua backend + retry + fallback); timeout gateway Telegram menyesuaikan ke 330 detik. Di Telegram, disclosure Pollinations dipertahankan di caption meski prompt panjang.
+
+### Video (`/video`)
+
+- Buat video pendek dari teks: `/video <prompt>` — ditangani server tanpa LLM. Video dibuat di background (1–6 menit). Begitu selesai, hasilnya muncul sebagai pesan baru di chat Web UI (Web UI menanyakan status job tiap 10 detik, sampai ~7 menit) dan dikirim juga lewat Telegram. Durasi `--durasi 4|6|8` detik (default 8), rasio `--rasio 16:9|9:16` (default landscape).
+- Backend berurutan: **Gemini Veo** (model default `veo-3.1-fast-generate-preview`, dipakai dulu — key Gemini paduka sudah ada) → **OpenRouter** (model default `google/veo-3.1-fast`) kalau Gemini gagal. Butuh key provider yang mendukung video; tidak ada jalur gratis. Hasil tersimpan di `data/videos/<tanggal>/`.
+- Batas: `--model` divalidasi ketat (Gemini hanya ID Veo `veo-...`, OpenRouter hanya format `provider/model`); maksimal 2 video dibuat bersamaan — perintah ketiga ditolak sampai ada slot kosong. Prompt maks 1000 karakter (lebih dari itu ditolak sebelum job dimulai). Video lama di `data/videos/` dihapus otomatis setelah 30 hari. Web UI berhenti menunggu setelah ~7 menit atau kalau pengguna pindah sesi — video yang jadi sesudah itu tetap dikirim lewat Telegram. Chip **Video** di bawah kotak chat mengisi `/video ` ke kotak chat — tinggal ketik deskripsi lalu kirim.
+
+### Suara (`/suara`)
+
+- Bacakan teks jadi suara: `/suara <teks> [--suara ardi|gadis]` — ditangani server tanpa LLM dan tanpa kuota token chat. Hasil tampil sebagai pemutar audio di chat (Web UI + Telegram) dan tersimpan di `data/audio/<tanggal>/`.
+- Suara: `ardi` (laki-laki, default) atau `gadis` (perempuan); bisa juga nama voice provider langsung (mis. `alloy`, `Fritz-PlayAI`, `Kore`, `id-ID-ArdiNeural`).
+- Backend berurutan: **Gemini** native TTS (model default `gemini-2.5-flash-preview-tts`, dipakai dulu — key Gemini paduka sudah ada) → **OpenRouter** (model default `openai/gpt-4o-mini-tts-2025-12-15`) → **Groq** (model default `playai-tts`) → **Microsoft Edge TTS** gratis (voice default `id-ID-ArdiNeural`, tanpa key) kalau ketiganya tidak tersedia/gagal. Endpoint OpenAI-compatible Gemini TIDAK mendukung TTS, jadi jalur Gemini memakai endpoint native. Backend yang dipakai selalu dilaporkan di balasan.
+- Batas: teks maks 1000 karakter per perintah; hanya teks-ke-suara — BUKAN transkripsi suara-ke-teks dan BUKAN kloning suara orang. Nama voice hanya huruf, angka, `-`, `_`, `.` (maks 80 karakter); satu perintah suara dibatasi total 180 detik (semua backend + retry); maks 2 sintesis bersamaan dan jeda min. 5 detik per chat. Chip **Suara** di bawah kotak chat mengisi `/suara ` ke kotak chat — tinggal ketik teks lalu kirim. Audio di `data/audio/` dihapus otomatis setelah 30 hari. Edge TTS hanya mendapat jatah maks 60 detik dari sisa anggaran 180 detik.
+
+### Buka Aplikasi HP (`/buka`)
+
+- Buka aplikasi yang sudah diizinkan di HP lewat ADB (debug nirkabel): `/buka <nama aplikasi>` — ditangani server tanpa LLM dan tanpa kuota token chat. Daftar aplikasi dikelola dari Web UI (Pengaturan → Aplikasi HP yang Boleh Dibuka (ADB)): nama + nama paket Android (mis. `com.spotify.music`).
+- **Plugin yang bisa dicopot.** `/buka` adalah plugin (menu Plugin → Buka Aplikasi (ADB)), terpasang bawaan. Kalau dicopot: perintah `/buka` diteruskan ke chat LLM biasa (pakai token, tidak membuka apa-apa), endpoint `/api/adb/*` menolak 404, seksi Pengaturan dan kunci whitelist `adb` hilang; pasang ulang mengembalikan semuanya, kecuali pilihan whitelist sesi yang harus diatur ulang. Daftar aplikasi yang diizinkan (`data/adb_apps.json`) tetap tersimpan saat dicopot.
+- **Persetujuan dulu, baru dibuka.** Perintah `/buka` tidak langsung meluncurkan — Web UI menampilkan kartu persetujuan (tool `adb`, High Risk) dan aplikasi baru dibuka setelah user menyetujui di kartu itu. Blok ```` ```adb-launch ```` dari model menampilkan tombol **Buka di HP** dengan alur yang sama. Kunci whitelist `adb` di Pengaturan membuat peluncuran berikutnya langsung jalan tanpa kartu (pilihan user sendiri).
+- Prasyarat di HP (sama seperti konektor Browser): `android-tools` terpasang (`pkg install android-tools`), Debug Nirkabel menyala, sudah `adb pair` + `adb connect 127.0.0.1:<port>` sekali. Status ADB (terpasang/terhubung) terlihat di bagian yang sama di Pengaturan.
+- Batas: hanya aplikasi dari daftar yang diizinkan — id/nama di luar daftar ditolak dengan balasan teks (tanpa peluncuran; HTTP 400 hanya di `POST /api/adb/launch` untuk id tak dikenal); nama sebagian diterima kalau cuma satu yang cocok, kalau beberapa yang cocok server meminta nama lengkapnya. Peluncuran dijeda min. 10 detik per chat + kunci API — stempel jeda hanya ditulis kalau peluncuran berhasil; yang gagal boleh dicoba lagi langsung. Plus batas maks 6 peluncuran per menit per kunci API — ganti chat tidak menambah jatah. Di Telegram, `/buka` hanya membalas teks — peluncuran harus disetujui dari Web UI Loka.
+- Keamanan: modul `agent/adb_apps.py` TIDAK menyediakan shell umum — hanya dua sub-perintah `adb shell` yang tetap (`pm list packages <paket>` untuk cek terpasang, `monkey -p <paket> -c android.intent.category.LAUNCHER 1` untuk meluncurkan), dengan paket yang lolos regex Android dan argumen list (tanpa `shell=True`). Ini satu-satunya pengecualian dari "Loka tidak menjalankan shell" (lihat Keamanan).
+
 ### Project
 
 - **Project picker** (tombol "Project Aktif"): konteks project ditempel
@@ -352,17 +387,67 @@ Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai 
 
 ### Workflow (RSS digest terjadwal)
 
-- Pipeline RSS → skor → format → Telegram / file / CSV; scheduler
-  jalan di dalam server (thread), catch-up 60 menit kalau server
-  sempat mati.
+- Pipeline RSS → filter → skor → ambil isi → ringkas AI → kondisi →
+  format → Telegram / file / CSV; scheduler jalan di dalam server
+  (thread), catch-up 60 menit kalau server sempat mati.
+- Node yang didukung: `schedule`, `rss`, `merge`, `filter` (saring
+  kata kunci include/exclude + skor minimum), `dedupe_top`, `score`,
+  `webfetch` (ambil isi artikel, maks 1 MB, jadi teks polos), `http`
+  (ambil JSON dari URL API, GET/POST + header custom, jadi item lewat
+  `items_path`), `llm` (ringkas tiap item lewat provider yang aktif),
+  `condition` (hitung flag dari skor / ringkasan / kata kunci),
+  `format` (template `"ai"`, `"garapan"`, atau `"daftar"`),
+  `telegram`, `csv`, `file`.
+- Step boleh membawa `"if": "<flag>"` atau `"unless": "<flag>"` —
+  step dilewati kalau kondisinya tidak terpenuhi. Flag `has_items`
+  selalu tersedia; flag lain dibuat node `condition`.
 - Workflow bawaan: `ai-riset-harian` (07:00 WIB, TechCrunch AI + MIT
-  Tech Review AI, top 5) dan `garapan-digest` (08:00 & 18:00 WIB,
-  Google Alerts, skor + label WASPADA, top 8).
+  Tech Review AI, top 5), `garapan-digest` (08:00 & 18:00 WIB,
+  Google Alerts, skor + label WASPADA, top 8), `riset-ai-pintar`
+  (07:30 WIB: RSS → filter topik non-AI → skor top 5 → ambil isi →
+  ringkas AI → kirim Telegram hanya kalau ada ringkasan), dan
+  `pantau-harga-kripto` (08:00 & 20:00 WIB: harga bitcoin/ethereum/
+  solana dari CoinGecko lewat node `http` → format `"daftar"` →
+  Telegram).
+- Tab Workflow menampilkan diagram alur tiap workflow (kotak node +
+  panah penghubung, cabang kondisi berlabel): alur utama
+  ke samping, sumber RSS paralel dan cabang kondisi turun ke lane
+  bawah; geser ke samping untuk melihat seluruh alur. Node bisa
+  digeser (posisi tersimpan di server) dan disambung lewat handle
+  output untuk menyusun ulang urutan step; tombol "Atur Ulang
+  Posisi" mengembalikan layout otomatis.
+- Provider LLM untuk node `llm`: provider yang dipilih di step,
+  lalu `llm.provider` di `data/workflow/config.json`, lalu provider
+  enabled pertama di Pengaturan. Kalau tidak ada provider aktif,
+  step `llm` dilewati dan workflow tetap jalan.
 - Semua bisa diatur dari tab Workflow: tambah / ubah / aktifkan /
   nonaktifkan / hapus workflow, jadwal cron, URL RSS, jumlah item,
-  Telegram. Setiap digest juga masuk ke sesi chat khusus "Workflow".
-- Chip **Jalankan Workflow** menjalankan semua workflow aktif sekarang
-  juga.
+  filter, provider/model LLM, kondisi, Telegram. Setiap digest juga
+  masuk ke sesi chat khusus "Workflow".
+- Menjalankan workflow: tombol **Jalankan** di tiap workflow pada tab Workflow (atau tunggu jadwal cron).
+- Pengaman: node `llm` memakai system prompt default yang mengabaikan
+  instruksi di dalam artikel dan isi artikel dibungkus delimiter;
+  respons provider node `llm` dibatasi 1 MB; URL di ringkasan yang
+  bukan link item dibuang (termasuk domain telanjang dan URL ber-skema
+  huruf besar); judul/snippet/link dari sumber luar dinormalisasi
+  satu baris supaya tidak bisa menyamar jadi baris digest; nilai CSV
+  yang diawali formula (`=`, `+`, `-`, `@`, `|`, `%`, setelah spasi
+  atau `\x0b`/`\x0c`/nbsp/BOM) dinetralisasi; URL di log daemon
+  disamarkan query string-nya (juga userinfo/fragment/token di path);
+  `min_score` diklem 0–13 di runner (bukan hanya di endpoint); cron
+  divalidasi per kolom (nilai di luar rentang ditolak saat dibuat);
+  posisi node di diagram diklem maks 10000; redirect 307/308
+  lintas-host yang membawa body ditolak; header sensitif (termasuk
+  `X-Auth-Token` dkk) dibuang saat redirect lintas-host.
+- Kontrak `order` + `layout` (POST `/api/workflow/workflows/<id>`):
+  bila satu request mengirim `order` dan `layout` bersamaan, server
+  me-remap layout **tersimpan** sendiri mengikuti `order` dan
+  mengabaikan `layout` dari body (hasil remap dibersihkan/diklem
+  ulang). `layout` dari body hanya dipakai bila tanpa `order` (geser
+  node / reset posisi). Jadi klien tidak perlu menghitung ulang
+  posisi node ke indeks baru — server yang melakukannya; klien yang
+  mengirim layout berindeks lama bersama `order` tetap mendapat
+  posisi node yang benar.
 
 ### Plugin
 
@@ -379,7 +464,9 @@ Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai 
   dan muncul di menu skill tanpa restart (daftar skill dibaca ulang
   dari disk setiap dipanggil; skill dari plugin yang belum terpasang
   disembunyikan). Kode plugin berjalan dengan hak penuh Loka — pasang
-  hanya dari sumber yang dipercaya.
+  hanya dari sumber yang dipercaya. File plugin hanya diunduh dari
+  host katalog resmi (`raw.githubusercontent.com`); URL absolut ke
+  host lain ditolak.
 - **Browser Agent**: pakai Chrome yang sudah ada di HP lewat ADB +
   CDP (`127.0.0.1:9222`), tanpa Chromium/Node/Playwright. Aksi:
   goto/extract/click/type/shot (maks 3 putaran, 8 aksi/blok, 120
@@ -388,6 +475,14 @@ Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai 
 - **Web Fetch**: ambil isi halaman jadi teks tanpa browser (stdlib,
   SSRF guard). Aktif duluan kalau pesan berisi URL; Browser dipakai
   kalau Web Fetch tidak terpasang atau `/browser` eksplisit.
+- **Buka Aplikasi (ADB)**: buka aplikasi yang diizinkan di HP lewat
+  ADB (perintah `/buka`, lihat [Buka Aplikasi HP](#buka-aplikasi-hp-buka)).
+  Terpasang bawaan — plugin ini dulu built-in, jadi tetap aktif kecuali
+  dicopot dari menu Plugin. Kalau dicopot, `/buka` + endpoint
+  `/api/adb/*` + seksi Pengaturannya + kunci whitelist `adb` tidak
+  aktif; file plugin tetap tersimpan di project dan pasang ulang
+  mengembalikan semuanya, kecuali pilihan whitelist sesi yang harus
+  diatur ulang.
 - **Pola bukti**: tiap hasil dari luar dicatat ke
   `data/evidence.jsonl` (`GET /api/evidence`, maks 500 baris); hasil
   fetch/browser dibungkus marker `<<< DATA DARI LUAR >>>` (data,
@@ -399,17 +494,6 @@ Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai 
 - Fakta manual dari modal Memori tersimpan di server
   (`data/memory/session.json`, maks 50 fakta, 100 kunci) — ikut
   Backup Data dan pindah HP.
-
-### Update
-
-- **Cek update dari GitHub** — Loka membandingkan `VERSION` lokal
-  dengan file `VERSION` di root repo (Pengaturan → Data & Backup →
-  isi repo `owner/nama`). Kalau ada versi baru, badge **"Update
-  vX.Y.Z"** muncul di kiri atas, di samping tulisan Loka Muse; kalau
-  tidak ada update (atau repo belum diisi), badge tidak tampil.
-  Cek ulang maks 1 jam sekali; tombol "Cek Update" memaksa cek baru.
-  Update masih manual: unduh paket baru dari GitHub, ganti file,
-  lalu restart server. Lihat [Memperbarui Loka](#memperbarui-loka).
 
 ### Backup & Restore
 
@@ -425,8 +509,7 @@ Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai 
 ## Cara pakai
 
 - Buka `http://127.0.0.1:8088` → chat seperti biasa. Chip cepat:
-  Backup Project, Deep Research, Ringkas Chat Ini, Ringkasan Berita AI,
-  Jalankan Workflow, Cek Status.
+  Backup Project, Cek Status, Gambar, Suara, Video.
 - Skill: ketik `/caveman`, `/ponytail`, `/persona-agent`, `/coding`,
   atau biarkan auto-skill mendeteksi dari isi pesan.
 - Mode: pilih Chat / Research / Autonomous di atas kotak chat.
@@ -439,12 +522,15 @@ Semua `/api/*` butuh `X-Loka-Key` kecuali `/api/status`.
 | Endpoint | Fungsi |
 |---|---|
 | `POST /api/chat` | Chat (mode, skill, project, lampiran) |
+| `GET /api/video/job/<id>` | Status job video (dipakai Web UI untuk menampilkan hasil) |
 | `GET /api/status`, `GET /api/usage` | Kesehatan server, ringkasan token |
 | `GET /api/providers`, `POST /api/providers/add|delete|priority` | Kelola provider |
 | `GET /api/skills` | Daftar skill |
 | `GET /api/plugins`, `POST /api/plugins/<id>` | Daftar / pasang / copot plugin |
 | `GET /api/browser/status`, `POST /api/browser/ensure|stop`, `GET/POST /api/browser/config` | Browser agent |
+| `GET /api/adb/status`, `GET/POST /api/adb/apps`, `POST /api/adb/launch` | Buka aplikasi HP via ADB (404 kalau plugin ADB dicopot) |
 | `GET /api/workflow/workflows`, `POST /api/workflow/run`, `GET /api/workflow/digest/<id>` | Workflow |
+| `POST /api/server/restart`, `POST /api/server/shutdown` | Restart / matikan gateway |
 | `POST /api/projects/<id>/backup`, `.../restore` | Backup / restore project |
 | `POST /api/backup/data`, `POST /api/backup/restore` | Backup / restore data |
 | `GET/POST /api/memory`, `GET /api/evidence` | Memori, ledger bukti |
@@ -453,37 +539,69 @@ Semua `/api/*` butuh `X-Loka-Key` kecuali `/api/status`.
 
 ```
 agent/        # server.py, workflow_runner.py, telegram_gateway.py,
-              # plugins.py, browser.py, webfetch.py, evidence.py, ...
+              # plugins.py, plugin_catalog.py, browser.py, webfetch.py,
+              # adb_apps.py, evidence.py, image_gen.py, video_gen.py,
+              # voice_gen.py, providers_api.py, projects_api.py,
+              # files_api.py, skills.py, mem.py, models.py,
+              # chrome_android.py, update_check.py
 web/          # Web UI (index.html + vendor lokal)
-data/         # providers.json, plugins.json, memory/, workflow/, skills/
+data/         # providers.json, plugins.json, adb_apps.json, memory/, workflow/, skills/
 projects/     # project statis (portfolio)
+plugins.json  # katalog plugin jarak jauh
 ```
 
 ## Backup & keamanan
 
 - Server hanya listen di `127.0.0.1`; semua `/api/*` (kecuali
-  `/api/status`) butuh `LOKA_API_KEY`.
+  `/api/status`) butuh `LOKA_API_KEY`, dan unduhan `/backups/` juga
+  butuh kunci yang sama (Web UI mengunduhnya lewat fetch + kunci,
+  bukan tautan polos).
+- **LOKA_API_KEY wajib.** Tanpa kunci, semua endpoint `/api/*` dan
+  unduhan `/backups/` terbuka untuk siapa pun yang bisa mencapai port
+  server (mis. lewat port-forward). Selalu set `LOKA_API_KEY` sebelum
+  menjalankan server, lalu kirim header `X-Loka-Key: <kunci>` di tiap
+  panggilan API (Web UI menyimpannya di `localStorage` dan
+  mengirimkannya otomatis). Tanpa kunci, server mencetak peringatan
+  keras saat start — jangan abaikan bila port diteruskan ke luar.
+- Pesan chat dibatasi 10.000 karakter (lebih dari itu ditolak sebelum
+  disimpan); nama file media baru memakai token acak supaya URL-nya
+  tidak bisa ditebak.
+- Semua respons membawa security header (X-Frame-Options DENY,
+  X-Content-Type-Options nosniff, Referrer-Policy no-referrer,
+  Permissions-Policy, CSP, X-Permitted-Cross-Domain-Policies, COOP,
+  dan CORP). CSP memakai `unsafe-inline` + `unsafe-eval` secara sadar
+  karena Alpine mengevaluasi ekspresi lewat `new AsyncFunction`
+  (tanpa `unsafe-eval`, UI melempar 291 EvalError); jalan keluar
+  jangka panjang adalah build CSP Alpine (`@alpinejs/csp`). HSTS
+  tidak dipakai karena server hanya HTTP loopback; COEP tidak dipakai
+  karena `require-corp` akan memblokir font lintas-origin dan media
+  `blob:` yang masih diizinkan CSP. Header `Server` hanya berisi
+  `Loka` (tanpa versi Python); `HEAD /` didukung. Font Web UI
+  di-self-host dari `web/vendor/fonts/` — tidak ada lagi font
+  eksternal.
 - SSRF guard: fetch/RSS/browser menolak URL jaringan dalam; download +
   field password ditolak.
 - File backup `.zip` berisi API key + token Telegram apa adanya —
   simpan baik-baik, jangan dibagikan.
 - Loka tidak menjalankan shell dan tidak mengeksekusi migrasi DB —
   kalau diminta, model menulis rencana ke file, bukan mengeksekusinya.
+  Pengecualian satu-satunya: konektor ADB (`/buka`) menjalankan dua
+  sub-perintah `adb shell` yang tetap (`pm list packages` + `monkey`
+  untuk meluncurkan aplikasi dari daftar) — bukan shell umum.
 
 ## Yang TIDAK ada
 
 - Tidak ada MCP; tidak ada konektor WhatsApp/Discord — digest cuma
   Telegram atau file.
-- Tidak ada eksekusi shell / migrasi DB sungguhan.
+- Tidak ada eksekusi shell umum / migrasi DB sungguhan (pengecualian:
+  dua sub-perintah `adb shell` tetap pada konektor `/buka`).
 - Tidak ada unduh + pasang update otomatis — cek update dari GitHub
   sudah ada (badge di kiri atas + kartu di Pengaturan → Data &
   Backup); kalau ada versi baru, unduh paketnya lalu ganti file dan
-  restart. Katalog plugin jarak jauh sudah ada (menu Plugin membaca
-  `plugins.json` dari repo).
+  restart.
 - Tidak ada "Jadwal Tugas Otomatis" terpisah — penjadwalan yang jalan
   cuma Workflow.
 
 ## Riwayat perubahan
 
-Lihat [`CHANGELOG.md`](CHANGELOG.md) — catatan perubahan per tanggal,
-dari perbaikan awal sampai chip terakhir.
+Lihat [`CHANGELOG.md`](CHANGELOG.md) — catatan perubahan per rilis.
