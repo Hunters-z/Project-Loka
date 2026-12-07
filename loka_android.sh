@@ -192,6 +192,15 @@ SERVER_PID=$!
 # Tunggu server aktif
 sleep 2
 
+# Pastikan proses server YANG BARU ini masih hidup — jangan tertipu
+# server LAMA yang sudah menduduki port 8088 (curl di bawah akan
+# berhasil walau server baru mati, karena yang menjawab server lama).
+if ! kill -0 $SERVER_PID 2>/dev/null; then
+    echo "[LOKA] ❌ Server baru mati saat start — kemungkinan port 8088 sudah dipakai server lama."
+    echo "[LOKA]    Matikan server lama dulu (mis. pkill -f agent/server.py), lalu jalankan lagi script ini."
+    exit 1
+fi
+
 if curl -s http://127.0.0.1:8088/api/status > /dev/null; then
     echo "[LOKA] ✅ Berhasil! Buka browser di: http://127.0.0.1:8088"
     echo "[LOKA] Server PID: $SERVER_PID"
