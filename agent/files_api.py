@@ -169,11 +169,52 @@ def write_file(project, rel, content):
 MAX_BACKUP_FILES = 2000
 MAX_BACKUP_BYTES = 50_000_000
 
+# Kunci rahasia di file JSON — nilainya TIDAK PERNAH masuk arsip Backup
+# Data (dikosongkan/redacted). Daftar ini generik: berlaku untuk semua
+# file .json di data/ (providers.json, workflow/config.json, dan file
+# baru di masa depan), bukan hanya path yang dikenal hari ini.
+SECRET_JSON_KEYS = frozenset({
+    "api_key", "apikey", "api-key", "token", "bot_token",
+    "access_token", "refresh_token", "secret", "client_secret",
+    "password", "passwd", "chat_id", "chatid", "authorization",
+})
 
-def _walk_backup(root, exclude_dir_names=frozenset()):
+
+def _redact_json_value(obj, redacted_paths, path=""):
+    """Salinan obj dengan nilai rahasia dikosongkan (""), tanpa mengubah
+    aslinya. redacted_paths diisi path field yang dihapus
+    (mis. "telegram.bot_token", "[0].api_key"). Hanya nilai string
+    tak-kosong yang dihapus — angka (mis. jumlah pemakaian token)
+    bukan rahasia dan dibiarkan; chat_id berupa angka juga dihapus
+    karena itu identitas, bukan hitungan."""
+    if isinstance(obj, dict):
+        out = {}
+        for key, value in obj.items():
+            child = f"{path}.{key}" if path else str(key)
+            is_secret = key.lower() in SECRET_JSON_KEYS
+            if is_secret and isinstance(value, str) and value:
+                redacted_paths.append(child)
+                out[key] = ""
+            elif is_secret and key.lower() in {"chat_id", "chatid"} and isinstance(value, int):
+                redacted_paths.append(child)
+                out[key] = ""
+            else:
+                out[key] = _redact_json_value(value, redacted_paths, child)
+        return out
+    if isinstance(obj, list):
+        return [_redact_json_value(v, redacted_paths, f"{path}[{i}]")
+                for i, v in enumerate(obj)]
+    return obj
+
+
+def _walk_backup(root, exclude_dir_names=frozenset(), include_loka_data=False):
     """Hasilkan (path_absolut, path_relatif) untuk arsip backup.
     Aturan sama seperti list_files: lewati .git/node_modules/dll, dot-dir,
-    dotfile kecuali .gitignore, *.bak, dan kredensial (.env/.pem/.key)."""
+    dotfile kecuali .gitignore, *.bak, dan kredensial (.env/.pem/.key).
+    include_loka_data=True HANYA untuk Backup Data: file data/ Loka ikut
+    diarsip (dipakai bersama redact_secrets di _write_backup_zip).
+    Backup project SELALU False — rahasia server tidak boleh bocor
+    lewat arsip project."""
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames
                        if d not in SKIP_DIRS and d not in exclude_dir_names
@@ -186,7 +227,7 @@ def _walk_backup(root, exclude_dir_names=frozenset()):
             f = Path(dirpath) / name
             if _is_blocked(f):
                 continue
-            if _is_loka_secret(f):
+            if not include_loka_data and _is_loka_secret(f):
                 continue
             try:
                 size = f.stat().st_size
@@ -195,26 +236,68 @@ def _walk_backup(root, exclude_dir_names=frozenset()):
             yield f, f.relative_to(root), size
 
 
-def _write_backup_zip(out, root, exclude_dir_names=frozenset()):
-    """Tulis zip dari _walk_backup; kembalikan jumlah file. Lempar
-    ValueError kalau kosong / terlalu banyak / terlalu besar."""
+def _write_backup_zip(out, root, exclude_dir_names=frozenset(), redact_secrets=False):
+    """Tulis zip dari _walk_backup; kembalikan (jumlah file, peta redaksi
+    {rel: [path-field]}). Lempar ValueError kalau kosong / terlalu
+    banyak / terlalu besar / ada JSON rusak (saat redact_secrets).
+    Bila redact_secrets, file .json dibaca dan nilai rahasianya
+    dikosongkan, lalu entri backup-manifest.json ditulis paling awal
+    sebagai catatan apa yang dihapus. Entri backup-manifest.json lama
+    di dalam folder tidak ikut (supaya tidak ganda di dalam zip)."""
+    import datetime
+    import json
     import zipfile
 
-    count = 0
-    total = 0
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for f, rel, size in _walk_backup(root, exclude_dir_names):
-            total += size
-            if total > MAX_BACKUP_BYTES:
-                raise ValueError(f"terlalu besar untuk dibackup (melebihi {MAX_BACKUP_BYTES // 1_000_000} MB)")
-            count += 1
-            if count > MAX_BACKUP_FILES:
-                raise ValueError(f"terlalu banyak file untuk dibackup (maks {MAX_BACKUP_FILES})")
-            z.write(f, rel)
-    if count == 0:
-        out.unlink(missing_ok=True)
+    entries = list(_walk_backup(root, exclude_dir_names,
+                                include_loka_data=redact_secrets))
+    if redact_secrets:
+        entries = [e for e in entries if str(e[1]) != "backup-manifest.json"]
+    if len(entries) > MAX_BACKUP_FILES:
+        raise ValueError(f"terlalu banyak file untuk dibackup (maks {MAX_BACKUP_FILES})")
+    total = sum(size for _f, _rel, size in entries)
+    if total > MAX_BACKUP_BYTES:
+        raise ValueError(f"terlalu besar untuk dibackup (melebihi {MAX_BACKUP_BYTES // 1_000_000} MB)")
+    if not entries:
         raise ValueError("tidak ada file yang bisa dibackup")
-    return count
+
+    redacted = {}
+    redacted_bytes = {}
+    if redact_secrets:
+        for f, rel, _size in entries:
+            if f.suffix.lower() != ".json":
+                continue
+            try:
+                data = json.loads(f.read_bytes().decode("utf-8"))
+            except Exception:
+                raise ValueError(f"file JSON rusak, backup dibatalkan: {rel}")
+            paths = []
+            clean = _redact_json_value(data, paths)
+            if paths:
+                redacted[str(rel)] = paths
+                redacted_bytes[str(rel)] = json.dumps(
+                    clean, indent=2, ensure_ascii=False).encode("utf-8")
+
+    count = 0
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        if redact_secrets:
+            manifest = {
+                "kind": "loka-data",
+                "version": 1,
+                "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "redacted": redacted,
+                "note": ("API key provider, token dan chat ID Telegram DIHAPUS "
+                         "dari arsip ini — isi ulang di Pengaturan setelah restore."),
+            }
+            z.writestr("backup-manifest.json",
+                       json.dumps(manifest, indent=2, ensure_ascii=False))
+        for f, rel, _size in entries:
+            rel_s = str(rel)
+            if rel_s in redacted_bytes:
+                z.writestr(rel_s, redacted_bytes[rel_s])
+            else:
+                z.write(f, rel_s)
+            count += 1
+    return count, redacted
 
 
 def create_project_backup(project, filename_prefix=None):
@@ -241,7 +324,7 @@ def create_project_backup(project, filename_prefix=None):
     out_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{filename_prefix}-{stamp}-{token}.zip" if filename_prefix else f"{slug}-{stamp}-{token}.zip"
     out = out_dir / filename
-    count = _write_backup_zip(out, root)
+    count, _redacted = _write_backup_zip(out, root)
     return {"filename": filename, "size_bytes": out.stat().st_size, "files": count, "url": f"/backups/{filename}"}
 
 
@@ -306,13 +389,18 @@ def restore_project_backup(project, zip_bytes):
 
 def create_data_backup(filename_prefix="loka-data"):
     """Arsipkan seluruh folder data/ Loka (sesi chat, plugin, provider,
-    project, workflow, memori, pemakaian, bukti, skill) jadi satu .zip
-    di data/backups/ (nama: <prefix>-<YYYYMMDD-HHMMSS>-<token-acak>.zip).
+    project, workflow, memori, pemakaian, bukti, skill, media) jadi satu
+    .zip di data/backups/ (nama: <prefix>-<YYYYMMDD-HHMMSS>-<token-acak>.zip).
     Folder backups/ sendiri TIDAK ikut (supaya zip tidak mengarsip
-    dirinya sendiri). PERINGATAN: zip ini BERISI RAHASIA — API key
-    provider di providers.json dan token Telegram di workflow/config.json
-    — jadi jangan dibagikan ke siapa pun. Kembalikan {filename,
-    size_bytes, files, url, warning}."""
+    dirinya sendiri). RAHASIA DIHAPUS: nilai API key provider
+    (providers.json), token + chat ID Telegram (workflow/config.json),
+    dan field rahasia lain di file .json TIDAK masuk arsip — diganti
+    string kosong dan dicatat di backup-manifest.json di dalam zip.
+    Setelah restore, isi ulang API key + token/chat Telegram di
+    Pengaturan. Isi chat/history ikut apa adanya: kalau pernah ada
+    rahasia ditempel di dalam chat, teks itu ada di arsip — jangan
+    bagikan file backup ke siapa pun. Kembalikan {filename,
+    size_bytes, files, url, warning, redacted}."""
     import datetime
 
     root = LOKA_ROOT / "data"
@@ -323,13 +411,16 @@ def create_data_backup(filename_prefix="loka-data"):
     out_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{filename_prefix}-{stamp}-{token}.zip"
     out = out_dir / filename
-    count = _write_backup_zip(out, root, exclude_dir_names={"backups"})
+    count, redacted = _write_backup_zip(out, root, exclude_dir_names={"backups"},
+                                        redact_secrets=True)
     return {
         "filename": filename,
         "size_bytes": out.stat().st_size,
         "files": count,
         "url": f"/backups/{filename}",
-        "warning": "berisi API key provider + token Telegram — jangan dibagikan",
+        "warning": ("API key provider + token/chat Telegram dihapus dari arsip "
+                    "(redacted) — isi ulang di Pengaturan setelah restore."),
+        "redacted": redacted,
     }
 
 
@@ -338,12 +429,18 @@ def restore_data_backup(zip_bytes):
     Langkah pengaman (berurutan, semua dicek SEBELUM ada file yang
     ditulis): (1) ukuran maks 50 MB; (2) zip valid; (3) tiap entri
     harus path relatif di dalam data/ (tolak absolut, '..', symlink);
-    (4) zip harus berisi penanda backup Loka — messages.json DAN
+    (4) zip harus berisi penanda backup Loka — backup-manifest.json
+    dengan kind "loka-data", atau (backup lama) messages.json DAN
     providers.json — dan semua entri .json harus bisa diparse;
     (5) backup pengaman data saat ini dibuat dulu
-    (loka-data-before-restore-<stamp>.zip di data/backups/).
+    (loka-data-before-restore-<stamp>.zip di data/backups/) — kecuali
+    data/ masih kosong, maka tidak ada safety backup (safety_backup
+    = None) dan restore tetap jalan.
     File data yang tidak ada di dalam zip dibiarkan (tidak dihapus).
-    Entri backups/ dan *.bak di dalam zip dilewati. Kembalikan
+    Entri backups/ dan *.bak di dalam zip dilewati. CATATAN: arsip
+    Backup Data TIDAK berisi API key/token/chat ID asli (diredaksi
+    saat backup) — setelah restore, provider punya api_key kosong
+    dan Telegram belum terisi; isi ulang di Pengaturan. Kembalikan
     {restored_files, safety_backup, skipped}."""
     import io
     import json
@@ -356,7 +453,14 @@ def restore_data_backup(zip_bytes):
     except zipfile.BadZipFile:
         raise ValueError("file bukan .zip yang valid")
     names = zf.namelist()
-    if "messages.json" not in names or "providers.json" not in names:
+    if "backup-manifest.json" in names:
+        try:
+            manifest = json.loads(zf.read("backup-manifest.json").decode("utf-8"))
+        except Exception:
+            raise ValueError("backup-manifest.json rusak di dalam zip")
+        if manifest.get("kind") != "loka-data":
+            raise ValueError("zip ini bukan backup data Loka (manifest tidak cocok)")
+    elif "messages.json" not in names or "providers.json" not in names:
         raise ValueError("zip ini bukan backup data Loka (tidak ada messages.json + providers.json)")
     entries = []
     for info in zf.infolist():
@@ -378,7 +482,16 @@ def restore_data_backup(zip_bytes):
                 json.loads(zf.read(info.filename).decode("utf-8"))
             except Exception:
                 raise ValueError(f"file JSON rusak di dalam zip: {info.filename}")
-    safety = create_data_backup(filename_prefix="loka-data-before-restore")
+    # Backup pengaman data saat ini. Kalau data/ masih kosong (mis.
+    # install baru / pindah HP pertama kali), tidak ada yang bisa
+    # dibackup — restore tetap jalan, safety_backup = None.
+    try:
+        safety = create_data_backup(filename_prefix="loka-data-before-restore")
+        safety_name = safety["filename"]
+    except ValueError as e:
+        if "tidak ada file yang bisa dibackup" not in str(e):
+            raise
+        safety_name = None
     root = LOKA_ROOT / "data"
     skipped = []
     for info in entries:
@@ -392,6 +505,6 @@ def restore_data_backup(zip_bytes):
         target.write_bytes(zf.read(info.filename))
     return {
         "restored_files": len(entries) - len(skipped),
-        "safety_backup": safety["filename"],
+        "safety_backup": safety_name,
         "skipped": skipped,
     }

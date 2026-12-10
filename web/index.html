@@ -2626,7 +2626,7 @@
         "settings.reasoning_med": "Medium (Seimbang)",
         "settings.backup_title": "Backup Data Loka",
         "settings.backup_desc": "Arsipkan seluruh folder data/ jadi satu file .zip lalu unduh.",
-        "settings.backup_contents": "Isinya: sesi chat, plugin, provider, project, workflow, memori, pemakaian token, bukti, dan skill. Folder backups/ sendiri tidak ikut diarsip.",
+        "settings.backup_contents": "Isinya: sesi chat, plugin, provider, project, workflow, memori, pemakaian token, bukti, dan skill. Folder backups/ sendiri tidak ikut diarsip. API key provider serta token/chat ID Telegram DIHAPUS dari arsip (redacted) — isi ulang di Pengaturan setelah restore.",
         "settings.secret_title": "File ini berisi rahasia",
         "settings.secret_body": "— API key provider dan token Telegram. Simpan baik-baik dan jangan dibagikan ke siapa pun.",
         "settings.restore_title": "Restore Data Loka",
@@ -3232,7 +3232,7 @@
         "settings.reasoning_med": "Medium (Balanced)",
         "settings.backup_title": "Back Up Loka Data",
         "settings.backup_desc": "Archive the entire data/ folder into one .zip file and download it.",
-        "settings.backup_contents": "Contents: chat sessions, plugins, providers, projects, workflows, memory, token usage, evidence, and skills. The backups/ folder itself is not archived.",
+        "settings.backup_contents": "Contents: chat sessions, plugins, providers, projects, workflows, memory, token usage, evidence, and skills. The backups/ folder itself is not archived. Provider API keys and the Telegram token/chat ID are REMOVED from the archive (redacted) — re-enter them in Settings after restore.",
         "settings.secret_title": "This file contains secrets",
         "settings.secret_body": "— provider API keys and the Telegram token. Keep it safe and never share it with anyone.",
         "settings.restore_title": "Restore Loka Data",
@@ -5928,7 +5928,7 @@
             const res = await this.apiFetch('/api/backup/restore', { method: 'POST', headers, body: file });
             const data = await res.json();
             if (!res.ok || !data.ok) { this.pushToast('warning', this.t('toast.restore_data_fail'), data.error || this.t('toast.restore_data_fail_msg')); return; }
-            this.pushToast('success', this.t('toast.data_restored'), this.t('toast.data_restored_msg', {n: data.restored_files, backup: data.safety_backup}));
+            this.pushToast('success', this.t('toast.data_restored'), this.t('toast.data_restored_msg', {n: data.restored_files, backup: data.safety_backup || '—'}));
             setTimeout(() => location.reload(), 1800);
           } catch(e) { this.pushToast('warning', this.t('toast.restore_data_fail'), this.t('toast.err_backend')); }
         },

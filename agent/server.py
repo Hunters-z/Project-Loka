@@ -635,7 +635,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
             _target = ((Path(__file__).parent.parent / "data" / "audio").resolve(),
                        path[len("/audio/"):], {".mp3", ".wav"})
         elif path.startswith("/backups/"):
-            # Arsip backup berisi rahasia — HEAD pun wajib auth.
+            # Arsip backup bisa berisi data sensitif (arsip lama berisi
+            # rahasia; isi chat bisa berisi tempelan) — HEAD pun wajib auth.
             if not self._authorized():
                 return (401, "application/json", None)
             _target = ((Path(__file__).parent.parent / "data" / "backups").resolve(),
@@ -1082,10 +1083,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json({"error": "Not found"}, 404)
         elif path.startswith("/backups/"):
-            # LOKA-1-F37: arsip backup BERISI RAHASIA (API key provider
-            # + token Telegram) — wajib X-Loka-Key seperti /api/*.
-            # Tag <a href> polos tidak bisa kirim header, jadi UI
-            # mengunduh lewat fetch + blob (downloadWithKey).
+            # Arsip Backup Data baru sudah diredaksi (tanpa API key/token),
+            # tapi arsip lama dan isi chat bisa berisi rahasia — tetap wajib
+            # X-Loka-Key seperti /api/*. Tag <a href> polos tidak bisa kirim
+            # header, jadi UI mengunduh lewat fetch + blob (downloadWithKey).
             if not self._authorized():
                 self._json({"error": "unauthorized: kirim header X-Loka-Key"}, 401)
                 return
