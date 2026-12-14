@@ -98,3 +98,30 @@ def delete_provider(pid, name=None, endpoint=None):
     if deleted:
         save_providers(remaining)
     return remaining, deleted
+
+
+def update_provider(pid, name=None, model=None, endpoint=None, api_key=None):
+    """Perbarui provider dari Web UI Pengaturan (nama/model/endpoint/kunci).
+
+    Mengembalikan (provider, terupdate). Field None = tidak diubah;
+    api_key kosong = kunci lama dipertahankan, supaya mengedit model
+    atau endpoint tidak menghapus kunci yang sudah tersimpan.
+    """
+    providers = read_providers()
+    for p in providers:
+        if p.get("id") != pid:
+            continue
+        # Hanya string yang diterima; tipe lain (objek/angka dari body
+        # JSON) diabaikan supaya file provider tidak rusak.
+        if isinstance(name, str) and name:
+            p["name"] = name
+        if isinstance(model, str) and model:
+            p["model"] = model
+        if isinstance(endpoint, str) and endpoint:
+            p["base_url"] = endpoint
+            p["endpoint"] = endpoint
+        if isinstance(api_key, str) and api_key:
+            p["api_key"] = api_key
+        save_providers(providers)
+        return p, True
+    return None, False

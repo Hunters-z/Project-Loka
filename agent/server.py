@@ -2358,6 +2358,18 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "providers": remaining})
             else:
                 self._json({"ok": False, "error": "Provider tidak ditemukan di server.", "providers": remaining})
+        elif path == "/api/providers/update":
+            # Edit nama/model/endpoint/kunci provider dari Web UI
+            # Pengaturan, tanpa edit JSON manual.
+            from providers_api import update_provider
+            prov, updated = update_provider(
+                body.get("id"), body.get("name"), body.get("model"),
+                body.get("endpoint") or body.get("base_url"),
+                body.get("api_key"))
+            if updated:
+                self._json({"ok": True, "provider": prov})
+            else:
+                self._json({"ok": False, "error": "Provider tidak ditemukan di server."}, 404)
         elif path == "/api/providers/priority":
             # Simpan urutan prioritas provider (dipakai ranking /api/chat).
             from providers_api import read_providers, save_providers

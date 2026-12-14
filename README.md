@@ -153,7 +153,7 @@ mengembalikan `{"ok": true, "browser": "Chrome/..."}` — atau di Termux,
 ### Memeriksa update
 
 Loka membandingkan `VERSION` lokal dengan file `VERSION` di root repo
-GitHub — repo diisi di Pengaturan → Data & Backup → kartu "Update
+GitHub — repo diisi di Pengaturan → Data & backup → kartu "Update
 Loka" (mis. `Hunters-z/Project-Loka`). Kalau ada versi baru, badge
 **"Update vX.Y.Z"** muncul di kiri atas; klik badge untuk membuka kartu
 update. Pengecekan ulang maks 1 jam sekali; tombol **"Cek Update"**
@@ -259,7 +259,7 @@ tapi merespons tetap diberi waktu baca 60 detik.
 
 ### Restart / Matikan Gateway
 
-Pengaturan → Data & Backup → kartu **Server** punya dua tombol (keduanya
+Pengaturan → Data & backup → kartu **Server** punya dua tombol (keduanya
 minta konfirmasi dulu):
 
 - **Restart Gateway** — server berhenti sebentar lalu nyala lagi di
@@ -296,17 +296,24 @@ sama seperti endpoint `/api` lain.
   provider, model, token); ringkasan di `GET /api/usage`.
 - Lampiran file nyata: isi file teks dibaca (maks 100 KB/file, total
   200 KB, maks 5 file); file bukan teks tetap cuma nama + ukuran.
-- Mode eksekusi: **Chat** (jawab sekali, tanpa alat), **Research**
-  (alat web saja), **Autonomous** (putaran penuh semua alat).
+- Mode eksekusi: **Chat** (jawab sekali, tanpa alat), **Riset**
+  (alat web saja), **Otonom** (putaran penuh semua alat).
+- Provider diatur dari Pengaturan → API Provider: nama, model, dan
+  endpoint tiap provider tampil dan bisa diedit lalu disimpan ke
+  server tanpa edit JSON. Status "terhubung" hanya tampil sesudah
+  tombol Tes API berhasil pada sesi itu; provider yang belum dites
+  ditandai apa adanya.
+- Panel Artifact di Inspector hanya muncul bila balasan agent berisi
+  blok kode nyata; tidak ada artifact contoh statis.
 
 ### Bahasa Antarmuka (Indonesia / English)
 
-- Ganti bahasa di **Pengaturan → Agent Behavior & Reasoning → Bahasa
+- Ganti bahasa di **Pengaturan → Perilaku agent → Bahasa
   Antarmuka** (tombol "ID" / "EN") — seketika, tanpa reload. Pilihan
   tersimpan di browser (`localStorage` `loka_lang`) dan bertahan setelah
   reload.
 - Yang diterjemahkan: menu, tombol, label, placeholder, pesan toast,
-  dialog konfirmasi/prompt, dan tab Workflow. Yang TIDAK diterjemahkan
+  dialog konfirmasi/pertanyaan Web UI, dan tab Workflow. Yang TIDAK diterjemahkan
   (sengaja): isi chat dari model, deskripsi skill, digest workflow, serta
   nama project, workflow, dan provider.
 
@@ -503,9 +510,11 @@ Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai 
 
 - **Backup Project**: tiap project bisa diarsip jadi `.zip` (maks
   2.000 file / 50 MB; kredensial tidak ikut).
-- **Backup Data**: Pengaturan → Data & Backup →
+- **Backup Data**: Pengaturan → Data & backup →
   `loka-data-<stamp>.zip` (chat, provider, project, workflow, memori,
-  pemakaian, bukti, skill).
+  pemakaian, bukti, skill). API key provider serta token/chat ID
+  Telegram diredaksi dari arsip — isi ulang di Pengaturan setelah
+  restore.
 - **Restore Project/Data**: validasi zip (maks 50 MB, tolak path
   absolut/`..`/symlink, kredensial dilewati), backup pengaman dibuat
   dulu sebelum restore.
@@ -516,7 +525,9 @@ Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai 
   Backup Project, Cek Status, Gambar, Suara, Video.
 - Skill: ketik `/caveman`, `/ponytail`, `/persona-agent`, `/coding`,
   atau biarkan auto-skill mendeteksi dari isi pesan.
-- Mode: pilih Chat / Research / Autonomous di atas kotak chat.
+- Mode: pilih Chat / Riset / Otonom di atas kotak chat.
+- Skill Library punya pencarian nama/perintah/isi; nama kreator skill
+  hanya ditampilkan di Library.
 - Telegram: kirim pesan ke bot; hanya chat ID terdaftar yang dilayani.
 
 ## API

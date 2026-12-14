@@ -154,7 +154,7 @@ return `{"ok": true, "browser": "Chrome/..."}` — or in Termux,
 ### Checking for updates
 
 Loka compares the local `VERSION` with the `VERSION` file at the root
-of the GitHub repo — set the repo in Settings → Data & Backup → the
+of the GitHub repo — set the repo in Settings → Data & backup → the
 "Update Loka" card (e.g. `Hunters-z/Project-Loka`). When a new version
 exists, an **"Update vX.Y.Z"** badge appears at the top left; click it
 to open the update card. Re-checked at most once an hour; the
@@ -263,7 +263,7 @@ responding provider still gets a 60-second read window.
 
 ### Restart / Shut Down the Gateway
 
-Settings → Data & Backup → the **Server** card has two buttons (both
+Settings → Data & backup → the **Server** card has two buttons (both
 ask for confirmation first):
 
 - **Restart Gateway** — the server stops briefly and comes back in
@@ -302,15 +302,22 @@ Both actions use the `POST /api/server/restart` and
   200 KB total, max 5 files); non-text files stay name + size only.
 - Execution modes: **Chat** (one answer, no tools), **Research**
   (web tools only), **Autonomous** (full loop, all tools).
+- Providers are managed in Settings → API Providers: each provider's
+  name, model, and endpoint are shown and can be edited and saved to
+  the server without editing JSON. A "connected" status only appears
+  after the Test API button succeeds in that session; untested
+  providers are labelled as such.
+- The Inspector Artifact panel only appears when an agent reply
+  contains a real code block; there is no static demo artifact.
 
 ### Interface Language (Indonesian / English)
 
-- Switch language in **Settings → Agent Behavior & Reasoning → Interface
+- Switch language in **Settings → Agent behavior → Interface
   Language** ("ID" / "EN" buttons) — instantly, without a reload. The
   choice is stored in the browser (`localStorage` `loka_lang`) and
   survives reloads.
 - Translated: menus, buttons, labels, placeholders, toast messages,
-  confirmation/prompt dialogs, and the Workflow tab. NOT translated (on
+  Web UI confirmation/question dialogs, and the Workflow tab. NOT translated (on
   purpose): model chat content, skill descriptions, workflow digests, and
   project, workflow, and provider names.
 
@@ -518,9 +525,11 @@ Additional skills — their creators are listed in the Skill Library
 
 - **Project Backup**: each project can be archived as `.zip` (max
   2,000 files / 50 MB; credentials excluded).
-- **Data Backup**: Settings → Data & Backup →
+- **Data Backup**: Settings → Data & backup →
   `loka-data-<stamp>.zip` (chats, providers, projects, workflows,
-  memory, usage, evidence, skills).
+  memory, usage, evidence, skills). Provider API keys and the Telegram
+  token/chat ID are redacted from the archive — re-enter them in
+  Settings after restore.
 - **Restore Project/Data**: zip validation (max 50 MB, absolute paths /
   `..` / symlinks refused, credentials skipped), a safety backup is
   made before restoring.
@@ -532,6 +541,8 @@ Additional skills — their creators are listed in the Skill Library
 - Skills: type `/caveman`, `/ponytail`, `/persona-agent`, `/coding`,
   or let auto-skill detect the intent from your message.
 - Modes: pick Chat / Research / Autonomous above the chat box.
+- The Skill Library has name/command/content search; skill creator
+  names are shown only in the Library.
 - Telegram: message the bot; only the registered chat ID is served.
 
 ## API
