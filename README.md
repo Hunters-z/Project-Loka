@@ -350,7 +350,7 @@ Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai 
 - **Auto-skill**: server mendeteksi niat dari isi pesan (bangun kode →
   persona-agent + coding; jawab singkat → caveman; dst). Panggilan
   eksplisit `/slug` selalu menang dan tunggal.
-- **Loka Agent**: satu agent bawaan (persona-agent + ponytail + caveman).
+- **Loka Muse**: satu agent bawaan (persona-agent + ponytail + caveman).
 
 ### Gambar (`/gambar`)
 

@@ -726,7 +726,7 @@
                   <!-- Agent Card Header -->
                   <div class="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-slate-100">
                     <div class="flex items-center gap-2 min-w-0">
-                      <span class="text-xs font-semibold text-slate-900">Loka Agent</span>
+                      <span class="text-xs font-semibold text-slate-900">Loka Muse</span>
                       <span class="text-xs font-mono px-2 py-1 rounded-md bg-blue-50 text-blue-700 border border-blue-100 truncate" x-text="msg.providerName"></span>
                       <span class="hidden sm:inline text-xs font-mono text-slate-400" x-show="msg.tokensUsed > 0" x-text="msg.tokensUsed + ' ' + t('chat.tokens_used')"></span>
                     </div>
@@ -1067,7 +1067,7 @@
           <div class="flex-1 min-w-0 bg-white rounded-2xl border border-blue-200 p-4 shadow-soft space-y-2">
             <div class="flex items-center justify-between">
               <div class="flex items-center gap-2">
-                <span class="text-xs font-semibold text-slate-900">Loka Agent</span>
+                <span class="text-xs font-semibold text-slate-900">Loka Muse</span>
                 <span class="text-xs font-mono px-2 py-1 rounded-md bg-blue-50 text-blue-600" x-text="currentProvider.name"></span>
               </div>
               <span class="text-xs font-mono text-blue-600 animate-pulse"><span x-text="t('chat.processing')"></span></span>
@@ -2463,7 +2463,7 @@
         "nav.project_hint": "Pilih project yang dikerjakan Loka",
         "nav.collapse_sidebar": "Lipat / Tutup Sidebar",
         "nav.settings_agent": "Pengaturan Agent",
-        "nav.agent_ready": "Loka Agent • Siap membantu",
+        "nav.agent_ready": "Loka Muse • Siap membantu",
         "nav.brand_subtitle": "Agen AI yang tinggal di HP kamu",
         "nav.channel": "Saluran",
         "topbar.multi_source": "Multi-Sumber AI Engine",
@@ -3118,7 +3118,7 @@
         "nav.project_hint": "Choose the project Loka works on",
         "nav.collapse_sidebar": "Collapse / Close Sidebar",
         "nav.settings_agent": "Agent Settings",
-        "nav.agent_ready": "Loka Agent • Ready to help",
+        "nav.agent_ready": "Loka Muse • Ready to help",
         "nav.brand_subtitle": "The AI agent living on your phone",
         "nav.channel": "Channel",
         "topbar.multi_source": "Multi-Source AI Engine",
@@ -3842,12 +3842,12 @@
         providers: [],
 
         // Aktif Agents (Sub-Agent Workers)
-        // Satu agent bawaan: Loka Agent — Persona Agent (gabungan
+        // Satu agent bawaan: Loka Muse — Persona Agent (gabungan
         // loka-agent + agent-forge: cara kerja membangun fitur + peta
         // kemampuan Loka) + Caveman + Ponytail. Skill aktif saat user
         // memintanya lewat /persona-agent, /caveman, atau /ponytail di chat.
         agents: [
-          { id: 'agent-loka', name: 'Loka Agent', role: 'Satu agen • Persona Agent', icon: 'bot', mem: '—', status: 'Idle', enabled: true, skills: ['persona-agent', 'ponytail', 'caveman'] }
+          { id: 'agent-loka', name: 'Loka Muse', role: 'Satu agen • Persona Agent', icon: 'bot', mem: '—', status: 'Idle', enabled: true, skills: ['persona-agent', 'ponytail', 'caveman'] }
         ],
 
         // Keterampilan Library — daftar diisi dari backend (/api/skills).
@@ -3917,7 +3917,7 @@
 
         // Agent Config
         agentConfig: {
-          systemPrompt: 'Anda adalah Loka Muse, agen AI otonom yang mengutamakan verifikasi langkah demi langkah, keamanan sandbox, dan efisiensi token. Agent bawaanmu adalah Loka Agent dengan dua skill: ponytail (perubahan sekecil mungkin) dan caveman (jawaban singkat tanpa basa-basi) — pakai skill itu kalau user memintanya lewat /ponytail atau /caveman.',
+          systemPrompt: 'Anda adalah Loka Muse, agen AI otonom yang mengutamakan verifikasi langkah demi langkah, keamanan sandbox, dan efisiensi token. Agent bawaanmu adalah Loka Muse dengan dua skill: ponytail (perubahan sekecil mungkin) dan caveman (jawaban singkat tanpa basa-basi) — pakai skill itu kalau user memintanya lewat /ponytail atau /caveman.',
           temperature: 0.3,
           reasoningEffort: 'High',
           autoSetujuTools: false
@@ -6274,7 +6274,7 @@
           const usedProvider = this.currentProvider;
 
           // Detect matched slash skill or default skill
-          const matchedSkill = this.skills.find(s => finalPrompt.includes('/' + s.slug)) || this.skills.find(s => s.enabled) || this.skills[0] || { name: 'Loka Agent', slug: 'chat' };
+          const matchedSkill = this.skills.find(s => finalPrompt.includes('/' + s.slug)) || this.skills.find(s => s.enabled) || this.skills[0] || { name: 'Loka Muse', slug: 'chat' };
           // Skill eksplisit: cuma yang diketik user lewat /slug — ini
           // yang dikirim sebagai body.skill dan menang atas segalanya.
           // Kalau tidak ada /slug, server yang mendeteksi niat pesan
@@ -6294,7 +6294,7 @@
           // pun — termasuk soal deploy/migrasi — dikirim ke model,
           // dan model menjawab jujur apa yang bisa ia lakukan
           // (mis. menulis rencana migrasi ke file).
-          const proposedLabel = matchedSkill.name || 'Loka Agent';
+          const proposedLabel = matchedSkill.name || 'Loka Muse';
           const proposedPayload = JSON.stringify({ skill: matchedSkill.slug, mode: this.executionMode, query: finalPrompt, attachments: attachmentsCopy.map(f => f.name) }, null, 2);
 
           // File project terlampir dikirim sebagai teks di pesan (bukan
@@ -7018,12 +7018,12 @@
               this.providers = this.providers.map(p => ({ ...p, apiKey: '' }));
             }
 
-            // Migrasi ke satu agent bawaan (Loka Agent): simpanan lama
+            // Migrasi ke satu agent bawaan (Loka Muse): simpanan lama
             // punya 2 agent (Orchestrator + Executor) — ganti jadi satu
             // agent dengan skill persona-agent + ponytail + caveman.
             if (!Array.isArray(this.agents) || !this.agents.some(a => a && a.id === 'agent-loka')) {
               this.agents = [
-                { id: 'agent-loka', name: 'Loka Agent', role: 'Satu agen • Persona Agent', icon: 'bot', mem: '—', status: 'Idle', enabled: true, skills: ['persona-agent', 'ponytail', 'caveman'] }
+                { id: 'agent-loka', name: 'Loka Muse', role: 'Satu agen • Persona Agent', icon: 'bot', mem: '—', status: 'Idle', enabled: true, skills: ['persona-agent', 'ponytail', 'caveman'] }
               ];
             }
             // Upgrade simpanan lama: agent yang sudah ada tapi belum
@@ -7033,6 +7033,7 @@
               if (!Array.isArray(_lokaAgent.skills)) _lokaAgent.skills = [];
               if (!_lokaAgent.skills.includes('persona-agent')) _lokaAgent.skills.unshift('persona-agent');
               _lokaAgent.role = 'Satu agen • Persona Agent';
+              if (_lokaAgent.name === 'Loka Agent') _lokaAgent.name = 'Loka Muse';
             }
             
             // Restore messages from active session

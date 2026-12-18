@@ -356,7 +356,7 @@ Additional skills — their creators are listed in the Skill Library
 - **Auto-skill**: the server detects intent from the message (build
   code → persona-agent + coding; short answer → caveman; etc.). An
   explicit `/slug` call always wins and is singular.
-- **Loka Agent**: one built-in agent (persona-agent + ponytail +
+- **Loka Muse**: one built-in agent (persona-agent + ponytail +
   caveman).
 
 ### Image (`/gambar`)
