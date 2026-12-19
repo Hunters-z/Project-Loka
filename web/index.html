@@ -163,6 +163,39 @@
       }
     }
 
+    /* Empty-state poster (awwwards pass): satu signature moment —
+       mark robot garis besar + display type, cap status nyata,
+       chip perintah asli. Gerak hanya transform/opacity, mati
+       saat reduced-motion (aturan global di atas). */
+    @keyframes loka-rise {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .loka-rise { animation: loka-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .loka-rise-1 { animation-delay: 60ms; }
+    .loka-rise-2 { animation-delay: 140ms; }
+    .loka-rise-3 { animation-delay: 220ms; }
+    .loka-rise-4 { animation-delay: 300ms; }
+    .loka-display {
+      font-family: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
+      font-weight: 800; letter-spacing: -0.035em; line-height: 0.98;
+    }
+    .loka-hero-grid {
+      background-image:
+        linear-gradient(to right, rgba(37,99,235,0.055) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(37,99,235,0.055) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: radial-gradient(ellipse 90% 80% at 50% 38%, black 30%, transparent 78%);
+      -webkit-mask-image: radial-gradient(ellipse 90% 80% at 50% 38%, black 30%, transparent 78%);
+    }
+    .loka-chip-cmd {
+      transition-property: background-color, border-color, color, transform;
+      transition-duration: 160ms;
+      transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .loka-chip-cmd:hover { transform: translateY(-1px); }
+    .loka-chip-cmd:active { transform: translateY(0) scale(0.99); }
+
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
@@ -662,6 +695,64 @@
         class="flex-1 min-h-0 overflow-y-auto overscroll-contain chat-scroll-mask px-3 sm:px-6 lg:px-8 pt-5 pb-6 space-y-5 scroll-smooth"
       >
         
+        <!-- EMPTY STATE POSTER: tampil hanya saat sesi kosong.
+             CTA provider nyata bila belum ada provider; chip
+             perintah asli mengisi composer, tidak mengirim. -->
+        <div x-show="messages.length === 0" x-cloak class="relative max-w-3xl mx-auto min-h-full flex flex-col justify-center py-8">
+          <div class="loka-hero-grid absolute inset-0 pointer-events-none" aria-hidden="true"></div>
+          <div class="relative">
+            <div class="loka-rise flex items-end justify-between gap-4">
+              <svg class="w-16 h-16 sm:w-20 sm:h-20 text-blue-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 7V4.5"></path>
+                <circle cx="12" cy="3.2" r="1"></circle>
+                <rect x="5" y="7" width="14" height="9" rx="2.5"></rect>
+                <circle cx="9" cy="11" r="1.2"></circle>
+                <circle cx="15" cy="11" r="1.2"></circle>
+                <path d="M9.4 13.8 Q12 15.4 14.6 13.8"></path>
+                <path d="M3.5 11h1.5"></path>
+                <path d="M19 11h1.5"></path>
+                <path d="M12 16v1.2"></path>
+                <rect x="7.5" y="17.2" width="9" height="4.3" rx="1.5"></rect>
+                <circle cx="12" cy="19.35" r="0.9"></circle>
+              </svg>
+              <span class="loka-cap loka-cap-blue mb-2" x-text="statusText"></span>
+            </div>
+            <h1 class="loka-rise loka-rise-1 loka-display text-slate-900 text-[44px] sm:text-6xl lg:text-7xl mt-5">
+              <span x-text="t('hero.title_1')"></span><br>
+              <span class="text-blue-600" x-text="t('hero.title_2')"></span>
+            </h1>
+            <p class="loka-rise loka-rise-2 text-sm sm:text-base text-slate-500 leading-relaxed max-w-md mt-4" x-text="t('hero.subtitle')"></p>
+            <div class="loka-rise loka-rise-3 flex flex-wrap items-center gap-2 mt-5">
+              <span class="loka-cap"><span x-text="activeKeterampilanCount + '/' + skills.length"></span>&nbsp;<span x-text="t('hero.cap_skills')"></span></span>
+              <span class="loka-cap"><span x-text="workflows.length"></span>&nbsp;<span x-text="t('hero.cap_workflows')"></span></span>
+              <span class="loka-cap" :class="providers.length > 0 ? 'loka-cap-ok' : 'loka-cap-warn'" x-text="providers.length > 0 ? currentProvider.name : t('hero.cap_no_provider')"></span>
+            </div>
+            <div class="loka-rise loka-rise-4 mt-7">
+              <button x-show="providers.length === 0" @click="openPengaturan('providers')"
+                class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-semibold text-sm px-6 py-3.5 rounded-2xl shadow-float shadow-blue-600/25 loka-transition">
+                <i data-lucide="key-round" class="w-4 h-4"></i>
+                <span x-text="t('hero.cta_provider')"></span>
+                <i data-lucide="arrow-right" class="w-4 h-4"></i>
+              </button>
+              <p class="text-xs font-mono text-slate-400 mt-6 mb-2" x-text="t('hero.try_label')"></p>
+              <div class="flex flex-wrap gap-2">
+                <button @click="promptText = '/gambar '; $refs.promptInput.focus()" class="loka-chip-cmd inline-flex items-center gap-2 bg-white border border-loka-border hover:border-blue-300 hover:text-blue-700 text-slate-700 text-xs font-medium px-3.5 py-2.5 rounded-full shadow-soft">
+                  <i data-lucide="image" class="w-3.5 h-3.5 text-blue-600"></i><span class="font-mono">/gambar</span><span x-text="t('hero.cmd_image')"></span>
+                </button>
+                <button @click="promptText = '/suara '; $refs.promptInput.focus()" class="loka-chip-cmd inline-flex items-center gap-2 bg-white border border-loka-border hover:border-blue-300 hover:text-blue-700 text-slate-700 text-xs font-medium px-3.5 py-2.5 rounded-full shadow-soft">
+                  <i data-lucide="audio-lines" class="w-3.5 h-3.5 text-blue-600"></i><span class="font-mono">/suara</span><span x-text="t('hero.cmd_voice')"></span>
+                </button>
+                <button @click="inspectorTab = 'workflow'; openRightInspector()" class="loka-chip-cmd inline-flex items-center gap-2 bg-white border border-loka-border hover:border-blue-300 hover:text-blue-700 text-slate-700 text-xs font-medium px-3.5 py-2.5 rounded-full shadow-soft">
+                  <i data-lucide="workflow" class="w-3.5 h-3.5 text-blue-600"></i><span x-text="t('hero.cmd_workflow')"></span>
+                </button>
+                <button @click="activeModal = 'skills'" class="loka-chip-cmd inline-flex items-center gap-2 bg-white border border-loka-border hover:border-blue-300 hover:text-blue-700 text-slate-700 text-xs font-medium px-3.5 py-2.5 rounded-full shadow-soft">
+                  <i data-lucide="blocks" class="w-3.5 h-3.5 text-blue-600"></i><span x-text="t('hero.cmd_skills')"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <template x-for="msg in messages" :key="msg.id">
           <div class="max-w-3xl mx-auto">
             
@@ -2511,6 +2602,18 @@
         "chat.skill_picker": "Pilih Agent Skill (Slash Command)",
         "chat.skill_picker_esc": "ESC untuk tutup",
         "chat.input_placeholder": "Ketik perintah atau '/' untuk memilih skill agent...",
+        "hero.title_1": "Agen AI yang",
+        "hero.title_2": "tinggal di HP kamu.",
+        "hero.subtitle": "Perintah, skill, dan Workflow jalan dari perangkat ini. Hubungkan provider, lalu mulai tugas pertama.",
+        "hero.cap_skills": "skill aktif",
+        "hero.cap_workflows": "Workflow",
+        "hero.cap_no_provider": "belum ada provider",
+        "hero.cta_provider": "Hubungkan provider",
+        "hero.try_label": "COBA LANGSUNG",
+        "hero.cmd_image": "buat gambar",
+        "hero.cmd_voice": "buat suara",
+        "hero.cmd_workflow": "Lihat Workflow",
+        "hero.cmd_skills": "Lihat skill",
         "chat.send_title": "Kirim & Jalankan",
         "chat.attach_title": "Lampirkan File atau Konteks",
         "chat.insert_skill_title": "Sisipkan Skill (/)",
@@ -3166,6 +3269,18 @@
         "chat.skill_picker": "Choose Agent Skill (Slash Command)",
         "chat.skill_picker_esc": "ESC to close",
         "chat.input_placeholder": "Type a command or '/' to pick an agent skill...",
+        "hero.title_1": "The AI agent",
+        "hero.title_2": "living on your phone.",
+        "hero.subtitle": "Commands, skills, and Workflows run from this device. Connect a provider, then start your first task.",
+        "hero.cap_skills": "skills active",
+        "hero.cap_workflows": "Workflows",
+        "hero.cap_no_provider": "no provider yet",
+        "hero.cta_provider": "Connect a provider",
+        "hero.try_label": "TRY IT NOW",
+        "hero.cmd_image": "make an image",
+        "hero.cmd_voice": "make audio",
+        "hero.cmd_workflow": "View Workflows",
+        "hero.cmd_skills": "View skills",
         "chat.send_title": "Send & Run",
         "chat.attach_title": "Attach File or Context",
         "chat.insert_skill_title": "Insert Skill (/)",
