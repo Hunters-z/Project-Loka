@@ -306,6 +306,15 @@ sama seperti endpoint `/api` lain.
 - Panel Artifact di Inspector hanya muncul bila balasan agent berisi
   blok kode nyata; tidak ada artifact contoh statis.
 
+### Tema Tampilan (Terang / Gelap)
+
+- Ganti tema lewat tombol matahari/bulan di header atau
+  **Pengaturan → Perilaku agent → Tema Tampilan** — berlaku untuk
+  semua halaman (chat, provider, Skill Library, Workflow,
+  pengaturan, modal), seketika tanpa reload.
+- Pilihan tersimpan di browser (`localStorage` `loka_theme`);
+  sebelum pernah memilih, tema mengikuti preferensi sistem.
+
 ### Bahasa Antarmuka (Indonesia / English)
 
 - Ganti bahasa di **Pengaturan → Perilaku agent → Bahasa

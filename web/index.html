@@ -43,6 +43,15 @@
       lucide.createIcons();
     });
   </script>
+  <script>
+    // Tema sebelum render pertama: hindari kilat terang saat mode gelap.
+    try {
+      var _t = localStorage.getItem('loka_theme');
+      if (_t === 'dark' || (!_t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark');
+      }
+    } catch (e) {}
+  </script>
   <script defer src="vendor/alpine.js"></script>
 
   <script>
@@ -195,6 +204,109 @@
     }
     .loka-chip-cmd:hover { transform: translateY(-1px); }
     .loka-chip-cmd:active { transform: translateY(0) scale(0.99); }
+
+
+    /* ===== Awwwards pass semua halaman (19 Des 2026) =====
+       Satu bahasa visual untuk chat, provider, skill, Workflow,
+       pengaturan, library, modal: display type di judul modal,
+       cap status mono, radius 16/24, satu easing, poster grid
+       tipis di empty state. Mode gelap: slate pekat + biru tema
+       sendiri, bukan ungu. */
+    .loka-modal-backdrop { background: rgba(15,23,42,.42); backdrop-filter: blur(3px); }
+    .loka-modal-card {
+      border-radius: 24px;
+      box-shadow: 0 24px 60px -18px rgba(15,23,42,.35), 0 4px 16px -6px rgba(15,23,42,.18);
+      animation: loka-rise 380ms cubic-bezier(0.22,1,0.36,1) both;
+    }
+    .loka-modal-title {
+      font-family: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
+      font-weight: 800; letter-spacing: -0.02em; font-size: 17px; line-height: 1.15;
+    }
+    .loka-empty {
+      position: relative; overflow: hidden;
+      border: 1.5px dashed #CBD5E1; border-radius: 20px;
+      background:
+        linear-gradient(to right, rgba(37,99,235,.045) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(37,99,235,.045) 1px, transparent 1px),
+        #FFFFFF;
+      background-size: 36px 36px, 36px 36px, auto;
+    }
+    .loka-chip-row {
+      mask-image: linear-gradient(to right, black calc(100% - 28px), transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent 100%);
+      scroll-snap-type: x proximity;
+    }
+    .loka-chip-row > * { scroll-snap-align: start; }
+    .loka-agent-card { box-shadow: inset 3px 0 0 #2563EB, 0 2px 12px -2px rgba(15,23,42,.04); }
+    .loka-tab-label { white-space: nowrap; }
+    button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+    input, select, textarea { font-size: 13px; }
+    @media (max-width: 640px) {
+      .loka-modal-card { border-radius: 22px; }
+      input, select, textarea { font-size: 16px; } /* cegah zoom iOS */
+      input.text-xs, select.text-xs, textarea.text-xs { font-size: 13px; }
+    }
+
+    /* ===== Mode gelap (html.dark) ===== */
+    html.dark { color-scheme: dark; }
+    html.dark body { background: #0B1220; color: #E2E8F0; }
+    html.dark .bg-loka-bg, html.dark .bg-slate-50, html.dark .bg-slate-50\/40,
+    html.dark .bg-slate-50\/50, html.dark .bg-slate-50\/60, html.dark .bg-slate-50\/70,
+    html.dark .bg-slate-50\/80, html.dark .bg-slate-50\/90 { background-color: #0B1220; }
+    html.dark .bg-white, html.dark .bg-white\/95, html.dark .bg-white\/80 { background-color: #111C30; }
+    html.dark .bg-slate-100, html.dark .bg-slate-100\/90, html.dark .bg-slate-200 { background-color: #1E293B; }
+    html.dark .bg-blue-50, html.dark .bg-blue-50\/50, html.dark .bg-blue-50\/60,
+    html.dark .bg-blue-50\/70, html.dark .bg-blue-50\/80, html.dark .bg-blue-50\/90,
+    html.dark .bg-blue-100 { background-color: rgba(37,99,235,.14); }
+    html.dark .bg-amber-50, html.dark .bg-amber-50\/90, html.dark .bg-amber-50\/95 { background-color: rgba(217,119,6,.16); }
+    html.dark .bg-emerald-50, html.dark .bg-emerald-50\/80, html.dark .bg-emerald-50\/95 { background-color: rgba(5,150,105,.16); }
+    html.dark .bg-rose-50, html.dark .bg-rose-50\/80, html.dark .bg-rose-50\/95 { background-color: rgba(225,29,72,.15); }
+    html.dark .text-slate-900, html.dark .text-slate-800, html.dark .text-blue-950,
+    html.dark .text-amber-950, html.dark .text-emerald-950 { color: #F1F5F9; }
+    html.dark .text-slate-700, html.dark .text-slate-600 { color: #CBD5E1; }
+    html.dark .text-slate-500 { color: #94A3B8; }
+    html.dark .text-slate-400, html.dark .text-slate-300 { color: #7C8DA6; }
+    html.dark .text-blue-700, html.dark .text-blue-800, html.dark .text-blue-800\/80, html.dark .text-blue-900 { color: #93C5FD; }
+    html.dark .text-blue-600, html.dark .text-blue-500 { color: #60A5FA; }
+    html.dark .text-amber-800, html.dark .text-amber-900 { color: #FCD34D; }
+    html.dark .text-emerald-700, html.dark .text-emerald-900 { color: #6EE7B7; }
+    html.dark .text-rose-600, html.dark .text-rose-700, html.dark .text-rose-900 { color: #FDA4AF; }
+    html.dark .border-loka-border, html.dark .border-slate-100, html.dark .border-slate-200,
+    html.dark .border-slate-200\/60, html.dark .border-slate-200\/70, html.dark .border-slate-200\/80,
+    html.dark .border-slate-200\/90, html.dark .border-slate-300 { border-color: #24334D; }
+    html.dark .border-blue-100, html.dark .border-blue-200, html.dark .border-blue-200\/70,
+    html.dark .border-blue-300 { border-color: rgba(96,165,250,.35); }
+    html.dark .border-amber-200, html.dark .border-amber-300 { border-color: rgba(252,211,77,.35); }
+    html.dark .border-emerald-200 { border-color: rgba(110,231,183,.35); }
+    html.dark .border-rose-200 { border-color: rgba(253,164,175,.35); }
+    html.dark .hover\:bg-slate-50:hover, html.dark .hover\:bg-slate-100:hover,
+    html.dark .hover\:bg-slate-200:hover { background-color: #1E293B; }
+    html.dark .hover\:bg-blue-50:hover, html.dark .hover\:bg-blue-100:hover { background-color: rgba(37,99,235,.22); }
+    html.dark .hover\:text-slate-700:hover, html.dark .hover\:text-slate-800:hover { color: #F1F5F9; }
+    html.dark .hover\:text-blue-600:hover, html.dark .hover\:text-blue-700:hover { color: #93C5FD; }
+    html.dark input, html.dark select, html.dark textarea { color: #E2E8F0; }
+    html.dark input:not([type=checkbox]):not([type=radio]):not([type=file]), html.dark select, html.dark textarea { background-color: #0E1830; }
+    html.dark input::placeholder, html.dark textarea::placeholder { color: #64748B; }
+    html.dark .loka-cap { background: #16233C; border-color: #24334D; color: #A8BCD8; }
+    html.dark .loka-cap-blue { background: rgba(37,99,235,.18); border-color: rgba(96,165,250,.4); color: #93C5FD; }
+    html.dark .loka-cap-ok { background: rgba(5,150,105,.18); border-color: rgba(110,231,183,.4); color: #6EE7B7; }
+    html.dark .loka-cap-warn { background: rgba(217,119,6,.18); border-color: rgba(252,211,77,.4); color: #FCD34D; }
+    html.dark .loka-cap-bad { background: rgba(225,29,72,.18); border-color: rgba(253,164,175,.4); color: #FDA4AF; }
+    html.dark .loka-empty {
+      border-color: #2B3D5C;
+      background:
+        linear-gradient(to right, rgba(96,165,250,.07) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(96,165,250,.07) 1px, transparent 1px),
+        #0E1830;
+      background-size: 36px 36px, 36px 36px, auto;
+    }
+    html.dark .loka-hero-grid {
+      background-image:
+        linear-gradient(to right, rgba(96,165,250,.09) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(96,165,250,.09) 1px, transparent 1px);
+    }
+    html.dark .loka-modal-backdrop { background: rgba(2,6,17,.62); }
+    html.dark ::selection { background: rgba(37,99,235,.45); color: #EFF6FF; }
 
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
@@ -651,6 +763,17 @@
             </button>
           </div>
 
+          <!-- Toggle tema terang/gelap -->
+          <button
+            @click="toggleTheme()"
+            class="p-2.5 rounded-xl bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-loka-border hover:border-blue-200 loka-transition shadow-2xs shrink-0"
+            :title="t(theme === 'dark' ? 'theme.to_light' : 'theme.to_dark')"
+            :aria-label="t(theme === 'dark' ? 'theme.to_light' : 'theme.to_dark')"
+          >
+            <i data-lucide="sun" class="w-4 h-4" x-show="theme === 'dark'"></i>
+            <i data-lucide="moon" class="w-4 h-4" x-show="theme !== 'dark'"></i>
+          </button>
+
           <!-- Right Inspector Toggle -->
           <button 
             @click="toggleRightInspector()" 
@@ -715,7 +838,6 @@
                 <rect x="7.5" y="17.2" width="9" height="4.3" rx="1.5"></rect>
                 <circle cx="12" cy="19.35" r="0.9"></circle>
               </svg>
-              <span class="loka-cap loka-cap-blue mb-2" x-text="statusText"></span>
             </div>
             <h1 class="loka-rise loka-rise-1 loka-display text-slate-900 text-[44px] sm:text-6xl lg:text-7xl mt-5">
               <span x-text="t('hero.title_1')"></span><br>
@@ -813,7 +935,7 @@
                   </svg>
                 </div>
 
-                <div class="flex-1 min-w-0 bg-white rounded-2xl border border-loka-border p-4 sm:p-4 shadow-soft">
+                <div class="loka-agent-card flex-1 min-w-0 bg-white rounded-2xl border border-loka-border p-4 sm:p-4 shadow-soft">
                   <!-- Agent Card Header -->
                   <div class="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-slate-100">
                     <div class="flex items-center gap-2 min-w-0">
@@ -1213,7 +1335,7 @@
           </div>
 
           <!-- QUICK STARTER & SAMPLE FILE CHIPS -->
-          <div class="flex items-center gap-2 overflow-x-auto pb-2 no-scrollbar">
+          <div class="loka-chip-row flex items-center gap-2 overflow-x-auto pb-2 no-scrollbar">
             <!-- Project aktif — konteks chat, sebaris dengan chip -->
             <button @click="activeModal = 'projects'" class="shrink-0 inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs font-medium text-blue-700 hover:bg-blue-100 transition-colors" :title="t('chip.change_project')">
               <i data-lucide="folder" class="w-4 h-4 text-blue-600"></i>
@@ -1242,15 +1364,6 @@
               <i data-lucide="video" class="w-4 h-4 text-blue-500"></i>
               <span x-text="t('chip.video')"></span>
             </button>
-            <!-- Project aktif — konteks chat, sebaris dengan chip -->
-            <span class="shrink-0 w-px h-5 bg-slate-200" aria-hidden="true"></span>
-            <button @click="activeModal = 'projects'" class="shrink-0 inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs font-medium text-blue-700 hover:bg-blue-100 transition-colors" :title="t('chip.change_project')">
-              <i data-lucide="folder" class="w-4 h-4 text-blue-600"></i>
-              <span x-text="t('chip.project')"></span>:
-              <span x-text="activeProject.name"></span>
-              <i data-lucide="chevron-down" class="w-3 h-3"></i>
-            </button>
-            <span class="shrink-0 text-xs font-mono text-slate-400" x-text="activeProject.tech"></span>
           </div>
 
           <!-- MAIN COMPOSER CARD -->
@@ -1402,7 +1515,7 @@
           <button
             x-show="artifact"
             @click="inspectorTab = 'artifact'" 
-            class="flex-1 min-w-0 justify-center px-2 py-1 rounded-lg text-xs loka-transition flex items-center gap-1"
+            class="loka-tab-label flex-1 min-w-0 justify-center px-2 py-1.5 rounded-lg text-xs loka-transition flex items-center gap-1"
             :class="inspectorTab === 'artifact' ? 'bg-white text-blue-600 font-medium shadow-2xs' : 'text-slate-500 hover:text-slate-800 font-medium'"
           >
             <i data-lucide="layout-template" class="w-4 h-4"></i>
@@ -1410,7 +1523,7 @@
           </button>
           <button 
             @click="inspectorTab = 'logs'" 
-            class="flex-1 min-w-0 justify-center px-2 py-1 rounded-lg text-xs loka-transition flex items-center gap-1"
+            class="loka-tab-label flex-1 min-w-0 justify-center px-2 py-1.5 rounded-lg text-xs loka-transition flex items-center gap-1"
             :class="inspectorTab === 'logs' ? 'bg-white text-blue-600 font-medium shadow-2xs' : 'text-slate-500 hover:text-slate-800 font-medium'"
           >
             <i data-lucide="activity" class="w-4 h-4"></i>
@@ -1418,7 +1531,7 @@
           </button>
           <button 
             @click="inspectorTab = 'agents'" 
-            class="flex-1 min-w-0 justify-center px-2 py-1 rounded-lg text-xs loka-transition flex items-center gap-1"
+            class="loka-tab-label flex-1 min-w-0 justify-center px-2 py-1.5 rounded-lg text-xs loka-transition flex items-center gap-1"
             :class="inspectorTab === 'agents' ? 'bg-white text-blue-600 font-medium shadow-2xs' : 'text-slate-500 hover:text-slate-800 font-medium'"
           >
             <i data-lucide="cpu" class="w-4 h-4"></i>
@@ -1426,7 +1539,7 @@
           </button>
           <button 
             @click="inspectorTab = 'workflow'" 
-            class="flex-1 min-w-0 justify-center px-2 py-1 rounded-lg text-xs loka-transition flex items-center gap-1"
+            class="loka-tab-label flex-1 min-w-0 justify-center px-2 py-1.5 rounded-lg text-xs loka-transition flex items-center gap-1"
             :class="inspectorTab === 'workflow' ? 'bg-white text-blue-600 font-medium shadow-2xs' : 'text-slate-500 hover:text-slate-800 font-medium'"
           >
             <i data-lucide="workflow" class="w-4 h-4"></i>
@@ -1483,6 +1596,11 @@
           <button @click="logs = []" class="text-xs text-blue-600 hover:underline font-medium"><span x-text="t('inspector.clear')"></span></button>
         </div>
         <div class="flex-1 overflow-y-auto p-4 space-y-2 font-mono text-xs bg-slate-50/40">
+          <div x-show="logs.length === 0" class="loka-empty text-center px-4 py-8 font-sans">
+            <i data-lucide="activity" class="w-6 h-6 text-blue-500 mx-auto"></i>
+            <p class="text-xs font-medium text-slate-600 mt-2"><span x-text="t('inspector.trace')"></span></p>
+            <p class="text-xs text-slate-400 mt-1"><span x-text="t('inspector.logs_empty')"></span></p>
+          </div>
           <template x-for="(log, idx) in logs" :key="idx">
             <div 
               class="p-3 rounded-xl border flex items-start gap-2"
@@ -1569,17 +1687,17 @@
         <!-- Header -->
         <div class="px-4 py-3 bg-white border-b border-loka-border flex items-center justify-between shrink-0 shadow-2xs">
           <div>
-            <h3 class="text-xs font-semibold text-slate-800 flex items-center gap-2">
+            <h3 class="loka-modal-title text-slate-800 flex items-center gap-2" style="font-size:15px">
               <i data-lucide="git-merge" class="w-4 h-4 text-blue-600"></i>
               <span x-text="t('workflow.title')"></span>
             </h3>
             <p class="text-xs text-slate-500"><span x-text="t('workflow.tab')"></span></p>
           </div>
           <div class="flex gap-2">
-            <button @click="addWorkflow()" class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors shadow-2xs flex items-center gap-1">
+            <button @click="addWorkflow()" class="whitespace-nowrap px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors shadow-2xs flex items-center gap-1 shrink-0">
               <span><span x-text="t('workflow.new')"></span></span>
             </button>
-            <button @click="loadWorkflows()" class="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition-colors shadow-2xs flex items-center gap-1">
+            <button @click="loadWorkflows()" class="whitespace-nowrap px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition-colors shadow-2xs flex items-center gap-1 shrink-0">
               <span><span x-text="t('workflow.reload')"></span></span>
             </button>
           </div>
@@ -1699,12 +1817,15 @@
             </div>
           </template>
 
-          <div x-show="workflows.length === 0" class="py-12 text-center space-y-2 border-2 border-dashed border-slate-200 rounded-2xl bg-white">
-            <div class="w-10 h-10 rounded-full bg-slate-50 text-slate-400 flex items-center justify-center mx-auto">
-              <i data-lucide="git-merge" class="w-5 h-5"></i>
+          <div x-show="workflows.length === 0" class="loka-empty py-10 px-4 text-center">
+            <div class="w-11 h-11 rounded-2xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center mx-auto">
+              <i data-lucide="workflow" class="w-5 h-5"></i>
             </div>
-            <p class="text-xs font-medium text-slate-600"><span x-text="t('workflow.no_workflows')"></span></p>
-            <p class="text-xs text-slate-400 max-w-xs mx-auto"><span x-text="t('workflow.location')"></span></p>
+            <p class="loka-modal-title text-slate-800 mt-3" style="font-size:15px"><span x-text="t('workflow.no_workflows')"></span></p>
+            <p class="text-xs text-slate-500 max-w-xs mx-auto mt-1 leading-relaxed"><span x-text="t('workflow.location')"></span></p>
+            <button @click="addWorkflow()" class="mt-4 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold loka-transition shadow-2xs">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i><span x-text="t('workflow.new')"></span>
+            </button>
           </div>
         </div>
       </div>
@@ -1714,15 +1835,15 @@
   <!-- ========================================================= -->
   <!-- MODAL: PLUGIN -->
   <!-- ========================================================= -->
-  <div x-show="activeModal === 'plugins'" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-xs p-3 sm:p-4">
-    <div @click.outside="activeModal = null" class="bg-white rounded-2xl border border-loka-border shadow-float max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+  <div x-show="activeModal === 'plugins'" x-cloak class="loka-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+    <div @click.outside="activeModal = null" class="loka-modal-card bg-white border border-loka-border max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden">
       <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <div class="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
             <i data-lucide="puzzle" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="text-sm font-semibold text-slate-900"><span x-text="t('nav.plugins')"></span></h3>
+            <h3 class="loka-modal-title text-slate-900"><span x-text="t('nav.plugins')"></span></h3>
             <p class="text-xs text-slate-500"><span x-text="t('plugin.catalog_hint')"></span></p>
           </div>
         </div>
@@ -1819,15 +1940,15 @@
 
   <!-- MODAL 1: SKILLS LIBRARY & CUSTOM SKILL CREATOR -->
   <!-- ========================================================= -->
-  <div x-show="activeModal === 'skills'" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-xs p-3 sm:p-4">
-    <div @click.outside="activeModal = null" class="bg-white rounded-2xl border border-loka-border shadow-float max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+  <div x-show="activeModal === 'skills'" x-cloak class="loka-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+    <div @click.outside="activeModal = null" class="loka-modal-card bg-white border border-loka-border max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden">
       <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <div class="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
             <i data-lucide="blocks" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="text-sm font-semibold text-slate-900"><span x-text="t('nav.skills')"></span></h3>
+            <h3 class="loka-modal-title text-slate-900"><span x-text="t('nav.skills')"></span></h3>
             <p class="text-xs text-slate-500"><span x-text="t('skill.library_desc')"></span></p>
           </div>
         </div>
@@ -1841,7 +1962,10 @@
           <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
           <input type="text" x-model="skillCari" :placeholder="t('skill.search_ph')" class="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 placeholder-slate-400 focus:outline-none focus:border-blue-400 focus:bg-white transition-colors">
         </div>
-        <p x-show="filteredSkills.length === 0" class="text-xs text-slate-400 text-center py-4"><span x-text="t('skill.search_none')"></span></p>
+        <div x-show="filteredSkills.length === 0" class="loka-empty text-center px-4 py-8">
+          <i data-lucide="blocks" class="w-6 h-6 text-blue-500 mx-auto"></i>
+          <p class="text-xs font-medium text-slate-600 mt-2"><span x-text="t('skill.search_none')"></span></p>
+        </div>
         <!-- Keterampilan Grid -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <template x-for="skill in filteredSkills" :key="skill.id">
@@ -1878,12 +2002,12 @@
         
         <!-- Create Custom Skill Form -->
         <div class="p-4 rounded-2xl bg-blue-50/60 border border-blue-100 space-y-3">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-blue-950 flex items-center gap-2">
-              <i data-lucide="plus-circle" class="w-4 h-4 text-blue-600"></i>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-blue-950 flex items-center gap-2 whitespace-nowrap">
+              <i data-lucide="plus-circle" class="w-4 h-4 text-blue-600 shrink-0"></i>
               <span x-text="t('skill.create_new')"></span>
             </span>
-            <span class="text-xs font-mono text-blue-600"><span x-text="t('skill.callable')"></span></span>
+            <span class="loka-cap loka-cap-blue"><span x-text="t('skill.callable')"></span></span>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input type="text" x-model="newSkill.name" :placeholder="t('skill.name_ph')" class="px-3 py-2 rounded-xl bg-white border border-blue-200 text-xs focus:outline-none focus:border-blue-500">
@@ -1904,15 +2028,15 @@
   <!-- ========================================================= -->
   <!-- MODAL 2: LOKA MEMORY BANK (Short-Term & Long-Term Memori) -->
   <!-- ========================================================= -->
-  <div x-show="activeModal === 'memory'" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-xs p-3 sm:p-4">
-    <div @click.outside="activeModal = null" class="bg-white rounded-2xl border border-loka-border shadow-float max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+  <div x-show="activeModal === 'memory'" x-cloak class="loka-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+    <div @click.outside="activeModal = null" class="loka-modal-card bg-white border border-loka-border max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden">
       <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <div class="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
             <i data-lucide="database" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="text-sm font-semibold text-slate-900"><span x-text="t('nav.memory')"></span></h3>
+            <h3 class="loka-modal-title text-slate-900"><span x-text="t('nav.memory')"></span></h3>
             <p class="text-xs text-slate-500"><span x-text="t('memory.context')"></span></p>
           </div>
         </div>
@@ -1968,11 +2092,11 @@
   <!-- ========================================================= -->
   
   <!-- MODAL TELEGRAM: token diisi lewat input password, bukan await this.askText() -->
-  <div x-show="activeModal === 'telegram'" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-xs p-3 sm:p-4">
-    <div @click.outside="activeModal = null" class="bg-white rounded-2xl border border-loka-border shadow-float max-w-md w-full p-5 space-y-4">
+  <div x-show="activeModal === 'telegram'" x-cloak class="loka-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+    <div @click.outside="activeModal = null" class="loka-modal-card bg-white border border-loka-border max-w-md w-full p-5 space-y-4">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <div>
-          <h3 class="text-sm font-semibold text-slate-900"><span x-text="t('workflow.tg_setup')"></span></h3>
+          <h3 class="loka-modal-title text-slate-900"><span x-text="t('workflow.tg_setup')"></span></h3>
           <p class="text-xs text-slate-500"><span x-text="t('telegram.token_hint')"></span></p>
         </div>
         <button @click="activeModal = null" class="p-2 rounded-lg hover:bg-slate-100 text-slate-400">
@@ -1999,15 +2123,15 @@
 
   <!-- MODAL 3: SETTINGS (API Provider & Failover + Agent Behavior) -->
   <!-- ========================================================= -->
-  <div x-show="activeModal === 'settings'" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-xs p-3 sm:p-4">
-    <div @click.outside="activeModal = null" class="bg-white rounded-2xl border border-loka-border shadow-float max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+  <div x-show="activeModal === 'settings'" x-cloak class="loka-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+    <div @click.outside="activeModal = null" class="loka-modal-card bg-white border border-loka-border max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
       <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <div class="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
             <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="text-sm font-semibold text-slate-900"><span x-text="t('settings.title')"></span></h3>
+            <h3 class="loka-modal-title text-slate-900"><span x-text="t('settings.title')"></span></h3>
             <p class="text-xs text-slate-500"><span x-text="t('settings.subtitle')"></span></p>
           </div>
         </div>
@@ -2043,15 +2167,13 @@
 
       <!-- Tab Content: API Provider & Failover -->
       <div x-show="settingsTab === 'providers'" class="flex-1 overflow-y-auto p-5 space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-blue-50/70 border border-blue-100">
-          <div>
-            <p class="text-xs font-semibold text-blue-950"><span x-text="t('settings.autoswitch')"></span></p>
-            <p class="text-xs text-blue-800/80"><span x-text="t('settings.autoswitch_desc')"></span></p>
-          </div>
-          <div class="flex items-center gap-2">
-            <input type="checkbox" x-model="autoFailover" class="w-4 h-4 accent-blue-600 rounded cursor-pointer">
-          </div>
-        </div>
+        <label class="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100 cursor-pointer">
+          <span class="min-w-0">
+            <span class="block text-xs font-semibold text-blue-950"><span x-text="t('settings.autoswitch')"></span></span>
+            <span class="block text-xs text-blue-800/80 mt-0.5 leading-relaxed"><span x-text="t('settings.autoswitch_desc')"></span></span>
+          </span>
+          <input type="checkbox" x-model="autoFailover" class="w-5 h-5 accent-blue-600 rounded cursor-pointer shrink-0">
+        </label>
 
         <div class="space-y-2">
           <!-- Form Tambah Provider Baru -->
@@ -2133,6 +2255,15 @@
 
       <!-- Tab Content: Agent Behavior -->
       <div x-show="settingsTab === 'behavior'" class="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+        <!-- Tema terang/gelap -->
+        <div class="rounded-2xl border border-slate-200 p-4 bg-slate-50/60">
+          <p class="text-xs font-semibold text-slate-900" x-text="t('theme.title')"></p>
+          <p class="text-xs text-slate-500 mt-1 leading-relaxed" x-text="t('theme.desc')"></p>
+          <div class="flex items-center gap-2 mt-3">
+            <button @click="setTheme('light')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold loka-transition border" :class="theme === 'light' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'"><i data-lucide="sun" class="w-3.5 h-3.5"></i><span x-text="t('theme.light')"></span></button>
+            <button @click="setTheme('dark')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold loka-transition border" :class="theme === 'dark' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'"><i data-lucide="moon" class="w-3.5 h-3.5"></i><span x-text="t('theme.dark')"></span></button>
+          </div>
+        </div>
         <!-- Bahasa Antarmuka (i18n) -->
         <div class="rounded-xl border border-slate-200 p-4 bg-slate-50/60">
           <p class="text-xs font-semibold text-slate-900" x-text="t('settings.language')"></p>
@@ -2353,11 +2484,11 @@
   <!-- MODAL 4: USER PROFILE & USAGE ANALYTICS -->
   <!-- ========================================================= -->
   <!-- Modal Pilih Project -->
-  <div x-show="activeModal === 'projects'" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-xs p-3 sm:p-4">
-    <div @click.outside="activeModal = null" class="bg-white rounded-2xl border border-loka-border shadow-float max-w-md w-full max-h-[85vh] overflow-y-auto p-4 sm:p-5 space-y-4">
+  <div x-show="activeModal === 'projects'" x-cloak class="loka-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+    <div @click.outside="activeModal = null" class="loka-modal-card bg-white border border-loka-border max-w-md w-full max-h-[85vh] overflow-y-auto p-4 sm:p-5 space-y-4">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <div>
-          <h3 class="text-sm font-semibold text-slate-900"><span x-text="t('project.choose')"></span></h3>
+          <h3 class="loka-modal-title text-slate-900"><span x-text="t('project.choose')"></span></h3>
           <p class="text-xs text-slate-500 mt-1"><span x-text="t('project.choose_desc')"></span></p>
         </div>
         <button @click="activeModal = null" class="p-2 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition-colors shrink-0" aria-label="Tutup">
@@ -2448,8 +2579,8 @@
     </div>
   </div>
 
-  <div x-show="activeModal === 'profile'" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-xs p-3 sm:p-4">
-    <div @click.outside="activeModal = null" class="bg-white rounded-2xl border border-loka-border shadow-float max-w-md w-full p-5 space-y-4">
+  <div x-show="activeModal === 'profile'" x-cloak class="loka-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+    <div @click.outside="activeModal = null" class="loka-modal-card bg-white border border-loka-border max-w-md w-full p-5 space-y-4">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <div class="flex items-center gap-3">
           <div class="relative shrink-0">
@@ -2515,8 +2646,8 @@
   </div>
 
   <!-- MODAL TANYA: pengganti await this.askText()/await this.askConfirm() native, form Web UI -->
-  <div x-show="askModal.open" x-cloak class="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/35 p-4" @keydown.escape.window="askResolve(null)">
-    <div class="bg-white rounded-2xl border border-loka-border shadow-float max-w-md w-full p-5 space-y-4">
+  <div x-show="askModal.open" x-cloak class="loka-modal-backdrop fixed inset-0 z-[80] flex items-center justify-center p-4" @keydown.escape.window="askResolve(null)">
+    <div class="loka-modal-card bg-white border border-loka-border max-w-md w-full p-5 space-y-4">
       <p class="text-sm text-slate-800 leading-relaxed whitespace-pre-line" x-text="askModal.message"></p>
       <input x-show="askModal.mode === 'text'" x-ref="askInput" type="text" x-model="askModal.value"
         @keydown.enter="askResolve(askModal.value)"
@@ -2544,6 +2675,12 @@
         "app.title": "Loka Muse — Agen AI yang tinggal di HP kamu",
         "lang.switch_title": "Ganti bahasa antarmuka (Indonesia / English)",
         "settings.language": "Bahasa Antarmuka",
+        "theme.title": "Tema Tampilan",
+        "theme.desc": "Terang atau gelap untuk semua halaman. Pilihan tersimpan di perangkat ini.",
+        "theme.light": "Terang",
+        "theme.dark": "Gelap",
+        "theme.to_dark": "Mode gelap",
+        "theme.to_light": "Mode terang",
         "settings.language_desc": "Mengubah bahasa tombol, menu, dan pesan di Web UI. Isi chat, deskripsi skill, dan digest workflow tidak berubah.",
         "nav.new_task": "Tugas Baru",
         "nav.search_history": "Cari riwayat tugas...",
@@ -2637,6 +2774,7 @@
         "chip.download": "Unduh",
         "chip.change_project": "Ganti project",
         "inspector.trace": "Jejak & audit",
+        "inspector.logs_empty": "Belum ada jejak. Aktivitas agent akan tercatat di sini.",
         "inspector.latency": "Latensi",
         "inspector.active_skills": "Skill Aktif",
         "inspector.audit_log": "Audit, verifikasi & failover",
@@ -3211,6 +3349,12 @@
         "app.title": "Loka Muse — The AI agent living on your phone",
         "lang.switch_title": "Switch interface language (Indonesian / English)",
         "settings.language": "Interface Language",
+        "theme.title": "Appearance Theme",
+        "theme.desc": "Light or dark across every page. Your choice is saved on this device.",
+        "theme.light": "Light",
+        "theme.dark": "Dark",
+        "theme.to_dark": "Dark mode",
+        "theme.to_light": "Light mode",
         "settings.language_desc": "Changes the language of buttons, menus, and messages in the Web UI. Chat content, skill descriptions, and workflow digests do not change.",
         "nav.new_task": "New Task",
         "nav.search_history": "Search task history...",
@@ -3303,7 +3447,8 @@
         "chip.video_title": "Create a video — type a description then send",
         "chip.download": "Download",
         "chip.change_project": "Change project",
-        "inspector.trace": "Jejak & audit",
+        "inspector.trace": "Trace & audit",
+        "inspector.logs_empty": "No trace yet. Agent activity will be recorded here.",
         "inspector.latency": "Latency",
         "inspector.active_skills": "Active Skills",
         "inspector.audit_log": "Audit, verification & failover",
@@ -3926,6 +4071,22 @@
         },
         // Layout & Navigation State
         viewportMode: 'desktop',
+        // Tema terang/gelap: tersimpan di localStorage 'loka_theme';
+        // awal mengikuti preferensi sistem bila belum pernah dipilih.
+        theme: (function () {
+          try {
+            var saved = localStorage.getItem('loka_theme');
+            if (saved === 'dark' || saved === 'light') return saved;
+          } catch (e) {}
+          return (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+        })(),
+        setTheme(next) {
+          this.theme = next === 'dark' ? 'dark' : 'light';
+          document.documentElement.classList.toggle('dark', this.theme === 'dark');
+          try { localStorage.setItem('loka_theme', this.theme); } catch (e) {}
+          this.$nextTick(() => lucide.createIcons());
+        },
+        toggleTheme() { this.setTheme(this.theme === 'dark' ? 'light' : 'dark'); },
         // Lebar viewport nyata (px) — dipakai untuk memastikan bingkai
         // pratinjau mobile TIDAK PERNAH muncul di layar sempit (HP).
         viewportWidth: (typeof window !== 'undefined' ? window.innerWidth : 1024),
@@ -4199,6 +4360,7 @@
         },
 
         initApp() {
+          document.documentElement.classList.toggle('dark', this.theme === 'dark');
           // Sinkronkan <html lang> + <title> dengan bahasa tersimpan.
           document.documentElement.lang = this.lang;
           document.title = this.t('app.title');

@@ -310,6 +310,15 @@ Both actions use the `POST /api/server/restart` and
 - The Inspector Artifact panel only appears when an agent reply
   contains a real code block; there is no static demo artifact.
 
+### Appearance Theme (Light / Dark)
+
+- Switch theme with the sun/moon button in the header or in
+  **Settings → Agent behavior → Appearance Theme** — it applies to
+  every page (chat, providers, Skill Library, Workflow, settings,
+  modals), instantly without a reload.
+- The choice is saved in the browser (`localStorage` `loka_theme`);
+  before you ever pick one, the theme follows your system preference.
+
 ### Interface Language (Indonesian / English)
 
 - Switch language in **Settings → Agent behavior → Interface

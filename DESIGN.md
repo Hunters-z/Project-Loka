@@ -26,3 +26,23 @@ yang mengisi composer tanpa mengirim.
 - Aturan: logika tidak diubah demi tampilan; status yang ditampilkan
   selalu nyata (tidak ada aktivitas simulasi); nama brand lain tidak
   masuk kecuali nama provider; kreator skill hanya di Skill Library.
+
+## Pass semua halaman (19 Des 2026)
+Bahasa visual poster diteruskan ke chat berisi, provider, Skill
+Library, Workflow, pengaturan, inspector, dan semua modal:
+judul modal display type 800, kartu modal radius 24 + animasi
+rise satu easing, empty state grid tipis berbingkai putus-putus
+dengan CTA nyata (Skill, Workflow, log inspector), cap status
+mono, aksen biru 3px di kartu balasan agent. Duplikasi dibuang:
+cap status hero (sudah ada di header/sub-bar) dan chip project
+kedua di baris composer.
+
+Mode gelap baru: ground `#0B1220`, surface `#111C30`, line
+`#24334D`, aksen biru tema sendiri (bukan ungu). Toggle
+matahari/bulan di header + kartu Tema Tampilan di Pengaturan →
+Perilaku agent; tersimpan `localStorage` `loka_theme`, awal
+mengikuti `prefers-color-scheme`, anti-kilat sebelum render.
+Skor internal sesudah pass ini 75,0 (Design 7,7 / Usability 7,6 /
+Creativity 7,2 / Content 7,0); penahan sisa: tiga bar atas
+mobile masih ramai, interior diagram Workflow belum sekelas
+poster, aria masih sedikit.
