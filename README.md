@@ -568,11 +568,23 @@ agent/        # server.py, workflow_runner.py, telegram_gateway.py,
               # voice_gen.py, providers_api.py, projects_api.py,
               # files_api.py, skills.py, mem.py, models.py,
               # chrome_android.py, update_check.py
-web/          # Web UI (index.html + vendor lokal)
+web/          # Web UI (index.html + vendor lokal: Alpine, Tailwind,
+              # Lucide, font, GSAP, Motion, Lenis — semua offline)
 data/         # providers.json, plugins.json, adb_apps.json, memory/, workflow/, skills/
 projects/     # project statis (portfolio)
 plugins.json  # katalog plugin jarak jauh
 ```
+
+Animasi Web UI memakai GSAP 3.15.1 (lisensi standar GSAP),
+Motion 15.0.3 (MIT), dan Lenis 1.3.32 (MIT), disalin dari paket
+npm resmi ke `web/vendor/` (tanpa CDN, tetap jalan offline).
+GSAP menganimasikan entrance header/sidebar/composer dock dan
+Motion menganimasikan kartu composer; keduanya mati total saat
+`prefers-reduced-motion`. Layout Loka fixed `h-dvh` dengan scroll
+internal (chat/sidebar/inspector) sehingga window tidak scroll:
+Lenis dan ScrollTrigger terpasang tetapi hanya aktif bila window
+benar-benar bisa scroll, dan container chat ditandai
+`data-lenis-prevent` agar tidak pernah di-hijack.
 
 ## Backup & keamanan
 

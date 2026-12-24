@@ -54,6 +54,14 @@
   </script>
   <script defer src="vendor/alpine.js"></script>
 
+  <!-- Animasi self-hosted (offline, tanpa CDN): GSAP 3.15.1
+       (lisensi standar GSAP), Motion 15.0.3 (MIT), Lenis 1.3.32
+       (MIT). File resmi dari paket npm, disalin ke vendor/. -->
+  <script defer src="vendor/gsap.min.js"></script>
+  <script defer src="vendor/ScrollTrigger.min.js"></script>
+  <script defer src="vendor/lenis.min.js"></script>
+  <script defer src="vendor/motion.js"></script>
+
   <script>
     tailwind.config = {
       theme: {
@@ -396,7 +404,7 @@
       ]"
     >
       <!-- Top Brand & Tugas Baru -->
-      <div class="p-4 flex-1 flex flex-col min-h-0 overflow-y-auto no-scrollbar">
+      <div data-reveal class="p-4 flex-1 flex flex-col min-h-0 overflow-y-auto no-scrollbar">
         <div class="flex items-center justify-between mb-4">
           <div class="flex items-center gap-2 min-w-0">
             <svg class="w-7 h-7 text-blue-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -620,7 +628,7 @@
     <main class="flex-1 min-w-0 min-h-0 flex flex-col bg-loka-bg relative h-full overflow-hidden">
       
       <!-- Top Header -->
-      <header class="h-14 bg-white/95 backdrop-blur-md border-b border-loka-border px-3 sm:px-5 flex items-center justify-between gap-2 shrink-0 z-20">
+      <header data-reveal class="h-14 bg-white/95 backdrop-blur-md border-b border-loka-border px-3 sm:px-5 flex items-center justify-between gap-2 shrink-0 z-20">
         
         <!-- Left: Mobile Sidebar Toggle + Multi-Sumber AI Switcher -->
         <div class="flex items-center gap-2 min-w-0">
@@ -813,7 +821,7 @@
       <!-- CONVERSATION & EXECUTION TRACE STREAM -->
       <!-- ========================================================= -->
       <div 
-        id="chat-stream" 
+        id="chat-stream" data-lenis-prevent
         @scroll="updateChatScroll($event)"
         class="flex-1 min-h-0 overflow-y-auto overscroll-contain chat-scroll-mask px-3 sm:px-6 lg:px-8 pt-5 pb-6 space-y-5 scroll-smooth"
       >
@@ -1299,7 +1307,7 @@
       <!-- ========================================================= -->
       <!-- PINNED BOTTOM COMPOSER DOCK (Always Visible on Desktop & Mobile) -->
       <!-- ========================================================= -->
-      <footer class="shrink-0 z-20 bg-white/95 backdrop-blur-md border-t border-slate-200/80 pt-2 pb-3 sm:pb-4 px-3 sm:px-6 lg:px-8">
+      <footer data-reveal class="shrink-0 z-20 bg-white/95 backdrop-blur-md border-t border-slate-200/80 pt-2 pb-3 sm:pb-4 px-3 sm:px-6 lg:px-8">
         <div class="max-w-3xl mx-auto relative">
 
           <!-- SLASH COMMAND (/) POPUP MENU -->
@@ -1367,7 +1375,7 @@
           </div>
 
           <!-- MAIN COMPOSER CARD -->
-          <div class="bg-white rounded-2xl border border-slate-200/95 focus-within:border-blue-400 focus-within:ring-4 focus-within:ring-blue-500/10 shadow-float loka-transition p-3 relative">
+          <div data-motion-entrance class="bg-white rounded-2xl border border-slate-200/95 focus-within:border-blue-400 focus-within:ring-4 focus-within:ring-blue-500/10 shadow-float loka-transition p-3 relative">
             
             <!-- Attached Files Preview Bar -->
             <div x-show="pendingAttachments.length > 0" x-cloak class="flex flex-wrap items-center gap-2 px-1 pb-2 mb-2 border-b border-slate-100">
@@ -7373,6 +7381,53 @@
         }
       };
     }
+  </script>
+  <!-- Animasi GSAP + Motion + Lenis (terpisah dari logika Alpine).
+       Mati total saat prefers-reduced-motion. Layout Loka fixed
+       h-dvh + overflow-hidden: window tidak scroll, semua scroll
+       internal (chat/sidebar/inspector), jadi Lenis & ScrollTrigger
+       hanya aktif bila window benar-benar bisa scroll; container
+       chat ditandai data-lenis-prevent dan tidak pernah di-hijack. -->
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      var state = { gsap: false, motion: false, lenis: 'inactive', scrollTrigger: 'inactive' };
+      window.__lokaAnim = state;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        state.lenis = 'inactive-reduced-motion';
+        return;
+      }
+      var windowScrollable =
+        document.documentElement.scrollHeight > window.innerHeight + 1 &&
+        getComputedStyle(document.body).overflowY !== 'hidden';
+
+      if (window.gsap) {
+        state.gsap = true;
+        if (window.ScrollTrigger && windowScrollable) {
+          window.gsap.registerPlugin(window.ScrollTrigger);
+          state.scrollTrigger = 'active';
+        }
+        window.gsap.from('[data-reveal]', {
+          opacity: 0, y: 10, duration: 0.5, stagger: 0.08,
+          ease: 'power2.out', clearProps: 'opacity,transform'
+        });
+      }
+
+      var card = document.querySelector('[data-motion-entrance]');
+      if (window.Motion && typeof window.Motion.animate === 'function' && card) {
+        state.motion = true;
+        window.Motion.animate(card,
+          { opacity: [0, 1], transform: ['translateY(8px)', 'translateY(0px)'] },
+          { duration: 0.45, delay: 0.15, ease: [0.22, 1, 0.36, 1] });
+      }
+
+      if (window.Lenis && windowScrollable) {
+        var lenis = new window.Lenis({ autoRaf: true });
+        state.lenis = 'active';
+        window.__lokaLenis = lenis;
+      } else {
+        state.lenis = 'inactive-no-window-scroll';
+      }
+    });
   </script>
 </body>
 </html>

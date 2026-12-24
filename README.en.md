@@ -583,11 +583,23 @@ agent/        # server.py, workflow_runner.py, telegram_gateway.py,
               # voice_gen.py, providers_api.py, projects_api.py,
               # files_api.py, skills.py, mem.py, models.py,
               # chrome_android.py, update_check.py
-web/          # Web UI (index.html + local vendor)
+web/          # Web UI (index.html + local vendor: Alpine, Tailwind,
+              # Lucide, fonts, GSAP, Motion, Lenis — all offline)
 data/         # providers.json, plugins.json, adb_apps.json, memory/, workflow/, skills/
 projects/     # static projects (portfolio)
 plugins.json  # remote plugin catalog
 ```
+
+Web UI animation uses GSAP 3.15.1 (GSAP standard license),
+Motion 15.0.3 (MIT), and Lenis 1.3.32 (MIT), copied from the
+official npm packages into `web/vendor/` (no CDN, works offline).
+GSAP animates the header/sidebar/composer-dock entrance and
+Motion animates the composer card; both are fully off under
+`prefers-reduced-motion`. Loka's layout is fixed `h-dvh` with
+internal scrolling (chat/sidebar/inspector), so the window never
+scrolls: Lenis and ScrollTrigger are vendored but only activate
+if the window actually scrolls, and the chat container carries
+`data-lenis-prevent` so it is never hijacked.
 
 ## Backup & security
 
