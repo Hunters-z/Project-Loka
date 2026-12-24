@@ -16,3 +16,31 @@ temp/
 # supaya git pull di HP tidak pernah bentrok dengan data lokal.
 data/memory/session.json
 data/messages.json
+
+# Data runtime + rahasia lokal — jangan pernah masuk repo.
+# (Yang memang dikirim: data/skills/*.md, data/workflow/workflows/*.json)
+data/providers.json
+data/providers.json.bak
+data/projects.json.bak
+data/workflow/config.json
+data/workflow/data/
+data/backups/
+data/images/
+data/videos/
+data/audio/
+data/browser/
+data/memory/
+data/evidence.jsonl
+data/usage.jsonl
+data/plugins.json
+data/plugins.json.bak
+data/plugins-catalog.json
+data/update.json
+data/chrome_android.json
+data/chrome_android.json.bak
+data/adb_apps.json
+data/active-model.json
+data/webfetch_governor.json
+data/telegram_offset.json
+data/latest-digest-*.txt
+*.bak

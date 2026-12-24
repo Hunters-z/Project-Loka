@@ -286,8 +286,9 @@ Both actions use the `POST /api/server/restart` and
 |---|---|---|
 | `LOKA_API_KEY` | env var | Key for all `/api/*` except `/api/status` (header `X-Loka-Key` or `Authorization: Bearer <key>`). Without a key, the API stays open on localhost + a warning in the log. The UI asks for the key once, then stores it in localStorage; if the key is wrong, the server answers 401 and the UI asks for the key again (see Troubleshooting). |
 | `LOKA_PORT` | env var | Server port, default `8088`. |
+| `LOKA_ALLOWED_HOSTS` | env var | Extra hosts allowed to reach the server, comma-separated, without port (e.g. `loka.example.com`). Default is loopback only (`127.0.0.1`/`localhost`/`::1`): requests with another `Host`/`Origin` get 403 (anti DNS-rebinding + CSRF against the local server). Set this only behind a reverse proxy/tunnel with its own hostname. |
 | Provider | Web UI or `data/providers.json` | Each entry: `base_url`, `model`, `api_key`, `enabled: true`. Can be mixed: 9router-nano + direct Groq/OpenRouter/DeepSeek. Sequential failover if one fails (including 429/quota). Tiered routing: `tier` (`capable`/`cheap`) + `priority`. |
-| Telegram | Workflow tab → Telegram card | Fill in the bot token (from @BotFather) + chat ID. Without them workflows still run; digests are saved to files. |
+| Telegram | Workflow tab → Telegram card | Fill in the bot token (from @BotFather) + chat ID. Without them workflows still run; digests are saved to files. The gateway re-reads the config periodically, so filling in the token needs no server restart. |
 | Gemini | OpenAI-compatible provider | Endpoint `https://generativelanguage.googleapis.com/v1beta/openai`, model `gemini-3.5-flash-lite` tested working. |
 
 ## Features
@@ -315,7 +316,10 @@ Both actions use the `POST /api/server/restart` and
 - Switch theme with the sun/moon button in the header or in
   **Settings → Agent behavior → Appearance Theme** — it applies to
   every page (chat, providers, Skill Library, Workflow, settings,
-  modals), instantly without a reload.
+  modals), without a reload. The new theme spreads as a circle
+  from the clicked button (circular reveal, View Transitions API);
+  if the browser does not support it or `prefers-reduced-motion`
+  is on, the theme switches instantly with no animation.
 - The choice is saved in the browser (`localStorage` `loka_theme`);
   before you ever pick one, the theme follows your system preference.
 
@@ -593,17 +597,30 @@ plugins.json  # remote plugin catalog
 Web UI animation uses GSAP 3.15.1 (GSAP standard license),
 Motion 15.0.3 (MIT), and Lenis 1.3.32 (MIT), copied from the
 official npm packages into `web/vendor/` (no CDN, works offline).
-GSAP animates the header/sidebar/composer-dock entrance and
-Motion animates the composer card; both are fully off under
-`prefers-reduced-motion`. Loka's layout is fixed `h-dvh` with
-internal scrolling (chat/sidebar/inspector), so the window never
-scrolls: Lenis and ScrollTrigger are vendored but only activate
-if the window actually scrolls, and the chat container carries
-`data-lenis-prevent` so it is never hijacked.
+One premium motion system drives every movement: ease-out
+`cubic-bezier(0.22, 1, 0.36, 1)`, 200–300ms durations, and 50ms
+stagger between elements (empty-state poster, sidebar nav,
+chips, modal contents, the GSAP header/sidebar/composer-dock
+entrance, and the composer card via Motion). Every button
+presses down to scale 0.96 and returns with a spring easing
+`cubic-bezier(0.34, 1.56, 0.64, 1)` over 260ms on release;
+disabled buttons do not move. Modals and popovers (provider,
+attachment, the `/skill` menu) emerge from the clicked button —
+the origin point sits on that button and a circular clip expands
+from it over 280ms — in the same family as the theme circular
+reveal (300ms from the toggle button, see Appearance Theme).
+All of that motion, including the button press scale, is fully
+off under `prefers-reduced-motion`. Loka's layout is fixed
+`h-dvh` with internal scrolling (chat/sidebar/inspector), so the
+window never scrolls: Lenis and ScrollTrigger are vendored but
+only activate if the window actually scrolls, and the chat
+container carries `data-lenis-prevent` so it is never hijacked.
 
 ## Backup & security
 
-- The server only listens on `127.0.0.1`; all `/api/*` (except
+- The server only listens on `127.0.0.1` and only accepts loopback
+  `Host` headers (or hosts in `LOKA_ALLOWED_HOSTS`); browser
+  `Origin` from other sites is refused. All `/api/*` (except
   `/api/status`) need `LOKA_API_KEY`, and downloading `/backups/`
   needs the same key (the Web UI downloads through fetch + key, not
   a plain link).
@@ -633,8 +650,10 @@ if the window actually scrolls, and the chat container carries
   fonts anymore.
 - SSRF guard: fetch/RSS/browser refuse internal-network URLs; downloads
   + password fields refused.
-- Backup `.zip` files contain API keys + the Telegram token as-is —
-  keep them safe, never share them.
+- Data Backup `.zip` files redact provider API keys, the Telegram
+  token + chat ID, and other secret JSON fields before archiving —
+  re-enter them in Settings after a restore. Chat contents are
+  included as-is, so never share the archive.
 - Loka does not run a shell and does not execute DB migrations — when
   asked, the model writes a plan to a file instead of executing it.
   The only exception: the ADB connector (`/buka`) runs two fixed

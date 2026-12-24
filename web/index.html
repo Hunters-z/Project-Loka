@@ -161,23 +161,62 @@
     .loka-cap-ok { background: #ECFDF5; border-color: #A7F3D0; color: #047857; }
     .loka-cap-warn { background: #FFFBEB; border-color: #FDE68A; color: #B45309; }
     .loka-cap-bad { background: #FFF1F2; border-color: #FECDD3; color: #BE123C; }
-    /* Satu easing untuk semua gerak; properti disebut satu-satu. */
-    .loka-transition {
+    /* ===== Motion premium (satu sistem untuk semua gerak) =====
+       Ease-out untuk masuk/berubah, spring (overshoot halus) khusus
+       lepas-tekan tombol, durasi 200-300ms, stagger 50ms. Modal &
+       popover muncul dari tombol yang diklik (origin + circular
+       clip, dianimasikan script di akhir body), menyatu dengan
+       circular reveal ganti tema. Mati total saat reduced-motion. */
+    :root {
+      --loka-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --loka-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+      --loka-dur-fast: 200ms;
+      --loka-dur: 240ms;
+      --loka-dur-slow: 300ms;
+      --loka-stagger: 50ms;
+    }
+    body .loka-transition {
       transition-property: background-color, border-color, color, opacity, transform, box-shadow;
-      transition-duration: 160ms;
-      transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+      transition-duration: var(--loka-dur);
+      transition-timing-function: var(--loka-ease-out), var(--loka-ease-out), var(--loka-ease-out), var(--loka-ease-out), var(--loka-ease-spring), var(--loka-ease-out);
     }
-    .transition-colors, .transition-transform, .transition-opacity {
-      transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    body .transition-colors, body .transition-transform, body .transition-opacity {
+      transition-duration: 220ms;
+      transition-timing-function: var(--loka-ease-out);
     }
+    /* Semua tombol: tekan mengecil ke 0,96, lepas kembali dengan
+       spring 260ms. Tombol nonaktif tidak bergerak. */
+    body button, body [role="button"],
+    body button.transition-colors, body button.transition-opacity {
+      transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+      transition-duration: 260ms, 220ms, 220ms, 220ms, 220ms, 220ms;
+      transition-timing-function: var(--loka-ease-spring), var(--loka-ease-out), var(--loka-ease-out), var(--loka-ease-out), var(--loka-ease-out), var(--loka-ease-out);
+    }
+    body button:not(:disabled):active, body [role="button"]:active { transform: scale(0.96); }
+    /* Stagger 50ms antar anak (nav, chip, isi modal). Fill backwards:
+       sesudah selesai tidak ada transform tersisa yang mengurung
+       elemen fixed/sticky di dalamnya. */
+    .loka-stagger > *, .loka-modal-card > * {
+      animation: loka-rise 280ms var(--loka-ease-out) backwards;
+    }
+    .loka-stagger > *:nth-child(2), .loka-modal-card > *:nth-child(2) { animation-delay: calc(var(--loka-stagger) * 1); }
+    .loka-stagger > *:nth-child(3), .loka-modal-card > *:nth-child(3) { animation-delay: calc(var(--loka-stagger) * 2); }
+    .loka-stagger > *:nth-child(4), .loka-modal-card > *:nth-child(4) { animation-delay: calc(var(--loka-stagger) * 3); }
+    .loka-stagger > *:nth-child(5), .loka-modal-card > *:nth-child(5) { animation-delay: calc(var(--loka-stagger) * 4); }
+    .loka-stagger > *:nth-child(6), .loka-modal-card > *:nth-child(6) { animation-delay: calc(var(--loka-stagger) * 5); }
+    .loka-stagger > *:nth-child(7), .loka-modal-card > *:nth-child(7) { animation-delay: calc(var(--loka-stagger) * 6); }
+    .loka-stagger > *:nth-child(n+8), .loka-modal-card > *:nth-child(n+8) { animation-delay: calc(var(--loka-stagger) * 7); }
     :focus-visible { outline: 2px solid #2563EB; outline-offset: 2px; }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         animation-duration: 0.01ms !important;
+        animation-delay: 0ms !important;
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
+        transition-delay: 0ms !important;
         scroll-behavior: auto !important;
       }
+      body button:not(:disabled):active, body [role="button"]:active { transform: none !important; }
     }
 
     /* Empty-state poster (awwwards pass): satu signature moment —
@@ -185,14 +224,14 @@
        chip perintah asli. Gerak hanya transform/opacity, mati
        saat reduced-motion (aturan global di atas). */
     @keyframes loka-rise {
-      from { opacity: 0; transform: translateY(14px); }
+      from { opacity: 0; transform: translateY(10px); }
       to { opacity: 1; transform: translateY(0); }
     }
-    .loka-rise { animation: loka-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-    .loka-rise-1 { animation-delay: 60ms; }
-    .loka-rise-2 { animation-delay: 140ms; }
-    .loka-rise-3 { animation-delay: 220ms; }
-    .loka-rise-4 { animation-delay: 300ms; }
+    .loka-rise { animation: loka-rise var(--loka-dur-slow) var(--loka-ease-out) backwards; }
+    .loka-rise-1 { animation-delay: calc(var(--loka-stagger) * 1); }
+    .loka-rise-2 { animation-delay: calc(var(--loka-stagger) * 2); }
+    .loka-rise-3 { animation-delay: calc(var(--loka-stagger) * 3); }
+    .loka-rise-4 { animation-delay: calc(var(--loka-stagger) * 4); }
     .loka-display {
       font-family: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
       font-weight: 800; letter-spacing: -0.035em; line-height: 0.98;
@@ -207,11 +246,11 @@
     }
     .loka-chip-cmd {
       transition-property: background-color, border-color, color, transform;
-      transition-duration: 160ms;
-      transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+      transition-duration: 220ms, 220ms, 220ms, 260ms;
+      transition-timing-function: var(--loka-ease-out), var(--loka-ease-out), var(--loka-ease-out), var(--loka-ease-spring);
     }
     .loka-chip-cmd:hover { transform: translateY(-1px); }
-    .loka-chip-cmd:active { transform: translateY(0) scale(0.99); }
+    .loka-chip-cmd:active { transform: translateY(0) scale(0.96); }
 
 
     /* ===== Awwwards pass semua halaman (19 Des 2026) =====
@@ -224,7 +263,7 @@
     .loka-modal-card {
       border-radius: 24px;
       box-shadow: 0 24px 60px -18px rgba(15,23,42,.35), 0 4px 16px -6px rgba(15,23,42,.18);
-      animation: loka-rise 380ms cubic-bezier(0.22,1,0.36,1) both;
+      animation: loka-rise 280ms var(--loka-ease-out) backwards;
     }
     .loka-modal-title {
       font-family: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
@@ -315,6 +354,33 @@
     }
     html.dark .loka-modal-backdrop { background: rgba(2,6,17,.62); }
     html.dark ::selection { background: rgba(37,99,235,.45); color: #EFF6FF; }
+
+    /* Circular reveal ganti tema: tema baru menyebar sebagai lingkaran
+       dari tombol toggle (View Transitions API, dianimasikan di
+       setTheme). Snapshot lama diam di bawah, snapshot baru di atas
+       terpotong clip-path lingkaran yang membesar dari titik tombol.
+       Tanpa dukungan View Transitions / saat reduced-motion, tema
+       berganti seketika seperti sebelumnya (lihat setTheme). */
+    html.loka-theme-reveal::view-transition-old(root),
+    html.loka-theme-reveal::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+    /* Selama reveal, matikan transition warna elemen: snapshot tema
+       baru harus berwarna final, bukan warna tengah transition
+       (mis. tombol putih-di-putih sesaat di dalam lingkaran). */
+    html.loka-theme-reveal *,
+    html.loka-theme-reveal *::before,
+    html.loka-theme-reveal *::after { transition: none !important; }
+    html.loka-theme-reveal::view-transition-old(root) { z-index: 1; }
+    html.loka-theme-reveal::view-transition-new(root) {
+      z-index: 2;
+      clip-path: circle(0px at var(--loka-reveal-x, 50%) var(--loka-reveal-y, 50%));
+    }
+    @media (prefers-reduced-motion: reduce) {
+      ::view-transition-old(root),
+      ::view-transition-new(root) { animation: none !important; }
+    }
 
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
@@ -444,7 +510,7 @@
         <!-- Primary Action: Tugas Baru -->
         <button 
           @click="startNewSession()" 
-          class="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-medium text-xs py-2 px-3 rounded-xl shadow-sm shadow-blue-600/20 loka-transition shrink-0"
+          class="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 active:scale-[0.96] text-white font-medium text-xs py-2 px-3 rounded-xl shadow-sm shadow-blue-600/20 loka-transition shrink-0"
         >
           <i data-lucide="plus" class="w-4 h-4 shrink-0"></i>
           <span x-show="!sidebarCollapsed || viewportMode === 'mobile'"><span x-text="t('nav.new_task')"></span></span>
@@ -452,7 +518,7 @@
         </button>
 
         <!-- Quick Feature Navigation Menu -->
-        <nav class="mt-4 space-y-1">
+        <nav class="mt-4 space-y-1 loka-stagger">
           <button @click="activeModal = 'skills'; mobileLeftOpen = false" class="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-blue-50/80 hover:text-blue-700 transition-colors group">
             <div class="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center transition-colors shrink-0">
               <i data-lucide="blocks" class="w-4 h-4"></i>
@@ -665,7 +731,8 @@
 
             <!-- Sumber AI Popover Panel -->
             <div 
-              x-show="providerDropdownOpen" 
+              x-show="providerDropdownOpen"
+              data-loka-origin
               x-cloak
               x-transition:enter="loka-transition"
               x-transition:enter-start="opacity-0 translate-y-1"
@@ -773,7 +840,7 @@
 
           <!-- Toggle tema terang/gelap -->
           <button
-            @click="toggleTheme()"
+            @click="toggleTheme($event)"
             class="p-2.5 rounded-xl bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-loka-border hover:border-blue-200 loka-transition shadow-2xs shrink-0"
             :title="t(theme === 'dark' ? 'theme.to_light' : 'theme.to_dark')"
             :aria-label="t(theme === 'dark' ? 'theme.to_light' : 'theme.to_dark')"
@@ -859,13 +926,13 @@
             </div>
             <div class="loka-rise loka-rise-4 mt-7">
               <button x-show="providers.length === 0" @click="openPengaturan('providers')"
-                class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-semibold text-sm px-6 py-3.5 rounded-2xl shadow-float shadow-blue-600/25 loka-transition">
+                class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 active:scale-[0.96] text-white font-semibold text-sm px-6 py-3.5 rounded-2xl shadow-float shadow-blue-600/25 loka-transition">
                 <i data-lucide="key-round" class="w-4 h-4"></i>
                 <span x-text="t('hero.cta_provider')"></span>
                 <i data-lucide="arrow-right" class="w-4 h-4"></i>
               </button>
               <p class="text-xs font-mono text-slate-400 mt-6 mb-2" x-text="t('hero.try_label')"></p>
-              <div class="flex flex-wrap gap-2">
+              <div class="flex flex-wrap gap-2 loka-stagger">
                 <button @click="promptText = '/gambar '; $refs.promptInput.focus()" class="loka-chip-cmd inline-flex items-center gap-2 bg-white border border-loka-border hover:border-blue-300 hover:text-blue-700 text-slate-700 text-xs font-medium px-3.5 py-2.5 rounded-full shadow-soft">
                   <i data-lucide="image" class="w-3.5 h-3.5 text-blue-600"></i><span class="font-mono">/gambar</span><span x-text="t('hero.cmd_image')"></span>
                 </button>
@@ -1191,7 +1258,7 @@
 
                     <div class="p-3">
                       <template x-if="!msg.editing">
-                        <pre class="text-xs font-mono text-slate-800 overflow-x-auto whitespace-pre-wrap leading-relaxed" x-text="msg.payload"></pre>
+                        <pre class="text-xs font-mono text-slate-800 overflow-auto whitespace-pre-wrap leading-relaxed max-h-96" x-text="msg.payload"></pre>
                       </template>
                       <template x-if="msg.editing">
                         <textarea 
@@ -1211,7 +1278,7 @@
                         <button 
                           @click="approveAction(msg, false)" 
                           :disabled="!!msg._deferredApproval"
-                          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white text-xs font-medium shadow-sm shadow-blue-600/20 loka-transition disabled:opacity-40"
+                          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.96] text-white text-xs font-medium shadow-sm shadow-blue-600/20 loka-transition disabled:opacity-40"
                         >
                           <i data-lucide="check-circle-2" class="w-4 h-4"></i>
                           <span><span x-text="t('chat.allow_run')"></span></span>
@@ -1312,7 +1379,8 @@
 
           <!-- SLASH COMMAND (/) POPUP MENU -->
           <div 
-            x-show="slashMenuOpen" 
+            x-show="slashMenuOpen"
+            data-loka-origin
             x-cloak
             x-transition
             class="absolute bottom-full inset-x-0 mb-2 bg-white rounded-2xl border border-blue-200 shadow-float p-2 max-h-56 overflow-y-auto z-30"
@@ -1343,7 +1411,7 @@
           </div>
 
           <!-- QUICK STARTER & SAMPLE FILE CHIPS -->
-          <div class="loka-chip-row flex items-center gap-2 overflow-x-auto pb-2 no-scrollbar">
+          <div class="loka-chip-row loka-stagger flex items-center gap-2 overflow-x-auto pb-2 no-scrollbar">
             <!-- Project aktif — konteks chat, sebaris dengan chip -->
             <button @click="activeModal = 'projects'" class="shrink-0 inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs font-medium text-blue-700 hover:bg-blue-100 transition-colors" :title="t('chip.change_project')">
               <i data-lucide="folder" class="w-4 h-4 text-blue-600"></i>
@@ -1422,7 +1490,7 @@
               <button 
                 @click="submitPrompt()" 
                 :disabled="isExecuting || readingAttachments || (!promptText.trim() && pendingAttachments.length === 0 && attachedProjectFiles.length === 0)"
-                class="flex items-center justify-center w-9 h-9 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-xl shadow-xs shrink-0 loka-transition active:scale-[0.98] cursor-pointer mb-1 mr-1"
+                class="flex items-center justify-center w-9 h-9 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-xl shadow-xs shrink-0 loka-transition active:scale-[0.96] cursor-pointer mb-1 mr-1"
                 :title="t('chat.send_title')"
               >
                 <i data-lucide="send" class="w-4 h-4"></i>
@@ -1449,7 +1517,8 @@
 
                   <!-- Attachment Popover -->
                   <div 
-                    x-show="attachMenuOpen" 
+                    x-show="attachMenuOpen"
+                    data-loka-origin
                     x-cloak
                     x-transition
                     class="absolute bottom-full left-0 mb-2 w-64 bg-white rounded-2xl border border-slate-200 shadow-float p-2 z-50 space-y-1"
@@ -2268,8 +2337,8 @@
           <p class="text-xs font-semibold text-slate-900" x-text="t('theme.title')"></p>
           <p class="text-xs text-slate-500 mt-1 leading-relaxed" x-text="t('theme.desc')"></p>
           <div class="flex items-center gap-2 mt-3">
-            <button @click="setTheme('light')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold loka-transition border" :class="theme === 'light' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'"><i data-lucide="sun" class="w-3.5 h-3.5"></i><span x-text="t('theme.light')"></span></button>
-            <button @click="setTheme('dark')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold loka-transition border" :class="theme === 'dark' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'"><i data-lucide="moon" class="w-3.5 h-3.5"></i><span x-text="t('theme.dark')"></span></button>
+            <button @click="setTheme('light', $event)" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold loka-transition border" :class="theme === 'light' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'"><i data-lucide="sun" class="w-3.5 h-3.5"></i><span x-text="t('theme.light')"></span></button>
+            <button @click="setTheme('dark', $event)" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold loka-transition border" :class="theme === 'dark' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'"><i data-lucide="moon" class="w-3.5 h-3.5"></i><span x-text="t('theme.dark')"></span></button>
           </div>
         </div>
         <!-- Bahasa Antarmuka (i18n) -->
@@ -4088,13 +4157,110 @@
           } catch (e) {}
           return (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
         })(),
-        setTheme(next) {
-          this.theme = next === 'dark' ? 'dark' : 'light';
-          document.documentElement.classList.toggle('dark', this.theme === 'dark');
-          try { localStorage.setItem('loka_theme', this.theme); } catch (e) {}
-          this.$nextTick(() => lucide.createIcons());
+        setTheme(next, event) {
+          var target = next === 'dark' ? 'dark' : 'light';
+          var self = this;
+          var apply = function () {
+            self.theme = target;
+            self._themePending = null;
+            document.documentElement.classList.toggle('dark', target === 'dark');
+            try { localStorage.setItem('loka_theme', target); } catch (e) {}
+            self.$nextTick(() => lucide.createIcons());
+          };
+          var root = document.documentElement;
+          // Klik saat reveal masih berjalan: jangan tumpuk transisi
+          // (snapshot bertumpuk bisa macet di perangkat lambat).
+          // Lewati transisi lama, invalidasi callback-nya, dan
+          // terapkan tema tujuan seketika.
+          if (this._themeRevealActive) {
+            this._themeRevealSeq = (this._themeRevealSeq || 0) + 1;
+            this._themeRevealActive = false;
+            try {
+              if (this._themeRevealTransition) this._themeRevealTransition.skipTransition();
+            } catch (e) {}
+            this._themeRevealTransition = null;
+            // Jeda singkat sesudah skip: transisi baru yang dimulai
+            // persis sesudah transisi dilewati bisa macet mengambil
+            // snapshot; klik dalam jeda ini berganti seketika.
+            this._themeRevealCooldownUntil = Date.now() + 700;
+            root.classList.remove('loka-theme-reveal');
+            root.style.removeProperty('--loka-reveal-x');
+            root.style.removeProperty('--loka-reveal-y');
+            apply();
+            return;
+          }
+          // Circular reveal hanya dari tombol yang diklik, hanya bila
+          // tema benar-benar berubah, browser mendukung View
+          // Transitions, dan pengguna tidak meminta reduced-motion.
+          // Selain itu tema berganti seketika seperti sebelumnya.
+          var btn = event && event.currentTarget;
+          var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+          if (target === this.theme || reduced || !btn || typeof document.startViewTransition !== 'function' ||
+              Date.now() < (this._themeRevealCooldownUntil || 0)) {
+            apply();
+            return;
+          }
+          var rect = btn.getBoundingClientRect();
+          var x = rect.left + rect.width / 2;
+          var y = rect.top + rect.height / 2;
+          var radius = Math.hypot(
+            Math.max(x, window.innerWidth - x),
+            Math.max(y, window.innerHeight - y)
+          );
+          // Penanda urutan: cleanup/callback transisi yang sudah
+          // dilewati klik berikutnya tidak boleh menimpa tema baru.
+          var seq = (this._themeRevealSeq = (this._themeRevealSeq || 0) + 1);
+          this._themeRevealActive = true;
+          this._themePending = target;
+          root.style.setProperty('--loka-reveal-x', x + 'px');
+          root.style.setProperty('--loka-reveal-y', y + 'px');
+          root.classList.add('loka-theme-reveal');
+          var cleanup = function () {
+            if (seq !== self._themeRevealSeq) return;
+            self._themeRevealActive = false;
+            self._themeRevealTransition = null;
+            self._themePending = null;
+            root.classList.remove('loka-theme-reveal');
+            root.style.removeProperty('--loka-reveal-x');
+            root.style.removeProperty('--loka-reveal-y');
+          };
+          var transition;
+          try {
+            transition = document.startViewTransition(function () {
+              if (seq !== self._themeRevealSeq) return;
+              apply();
+              // Tunggu Alpine memperbarui ikon/label sebelum snapshot
+              // tema baru diambil.
+              return new Promise(function (resolve) { self.$nextTick(resolve); });
+            });
+          } catch (e) {
+            cleanup();
+            apply();
+            return;
+          }
+          this._themeRevealTransition = transition;
+          transition.ready.then(function () {
+            root.animate(
+              { clipPath: [
+                'circle(0px at ' + x + 'px ' + y + 'px)',
+                'circle(' + radius + 'px at ' + x + 'px ' + y + 'px)'
+              ] },
+              {
+                duration: 300,
+                easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                pseudoElement: '::view-transition-new(root)',
+                fill: 'forwards'
+              }
+            );
+          }).catch(function () { /* transisi dilewati klik berikutnya */ });
+          transition.finished.catch(function () {}).then(cleanup);
         },
-        toggleTheme() { this.setTheme(this.theme === 'dark' ? 'light' : 'dark'); },
+        toggleTheme(event) {
+          // Saat reveal belum menerapkan tema, toggle berikutnya
+          // berangkat dari tema tujuan yang sedang dituju.
+          var base = this._themePending || this.theme;
+          this.setTheme(base === 'dark' ? 'light' : 'dark', event);
+        },
         // Lebar viewport nyata (px) — dipakai untuk memastikan bingkai
         // pratinjau mobile TIDAK PERNAH muncul di layar sempit (HP).
         viewportWidth: (typeof window !== 'undefined' ? window.innerWidth : 1024),
@@ -4883,7 +5049,7 @@
             stepCounter: 'Langkah 1 dari 1',
             intentSummary: `Menulis perubahan ke file project: ${summary}. Versi lama tiap file disimpan sebagai .bak. Periksa diff di bawah sebelum menyetujui.`,
             payloadTitle: 'Perubahan File (diff)',
-            payload: diffText.slice(0, 6000),
+            payload: diffText, // diff utuh: user menyetujui persis yang ditampilkan, tanpa potongan tersembunyi
             editing: false,
             showRejectBox: false,
             rejectReason: '',
@@ -7382,18 +7548,46 @@
       };
     }
   </script>
-  <!-- Animasi GSAP + Motion + Lenis (terpisah dari logika Alpine).
-       Mati total saat prefers-reduced-motion. Layout Loka fixed
-       h-dvh + overflow-hidden: window tidak scroll, semua scroll
-       internal (chat/sidebar/inspector), jadi Lenis & ScrollTrigger
-       hanya aktif bila window benar-benar bisa scroll; container
-       chat ditandai data-lenis-prevent dan tidak pernah di-hijack. -->
+  <!-- Motion premium: GSAP + Motion + Lenis + elemen-dari-tombol
+       (terpisah dari logika Alpine). Satu sistem: ease-out
+       cubic-bezier(0.22,1,0.36,1), durasi 200-300ms, stagger 50ms,
+       tombol scale 0,96 + spring (CSS di head). Modal & popover
+       muncul dari tombol yang diklik: transform-origin di titik
+       tombol + circular clip membesar dari titik itu, sekeluarga
+       dengan circular reveal ganti tema. Mati total saat
+       prefers-reduced-motion. Layout Loka fixed h-dvh +
+       overflow-hidden: window tidak scroll, semua scroll internal
+       (chat/sidebar/inspector), jadi Lenis & ScrollTrigger hanya
+       aktif bila window benar-benar bisa scroll; container chat
+       ditandai data-lenis-prevent dan tidak pernah di-hijack. -->
   <script>
     document.addEventListener('DOMContentLoaded', function () {
-      var state = { gsap: false, motion: false, lenis: 'inactive', scrollTrigger: 'inactive' };
+      var reducedMq = window.matchMedia('(prefers-reduced-motion: reduce)');
+      var state = {
+        gsap: false, motion: false, lenis: 'inactive',
+        scrollTrigger: 'inactive', origin: 'inactive',
+        reducedMotion: reducedMq.matches,
+        premium: {
+          easeOut: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          easeSpring: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+          durationMs: [200, 300], staggerMs: 50, pressScale: 0.96,
+          fromButton: true, circularRevealMs: 300
+        }
+      };
       window.__lokaAnim = state;
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      // Reduced-motion dinyalakan di tengah sesi: batalkan gerak
+      // yang sedang berjalan, bukan hanya yang berikutnya.
+      if (typeof reducedMq.addEventListener === 'function') {
+        reducedMq.addEventListener('change', function (e) {
+          state.reducedMotion = e.matches;
+          if (e.matches && document.getAnimations) {
+            document.getAnimations().forEach(function (a) { a.cancel(); });
+          }
+        });
+      }
+      if (reducedMq.matches) {
         state.lenis = 'inactive-reduced-motion';
+        state.origin = 'inactive-reduced-motion';
         return;
       }
       var windowScrollable =
@@ -7407,8 +7601,8 @@
           state.scrollTrigger = 'active';
         }
         window.gsap.from('[data-reveal]', {
-          opacity: 0, y: 10, duration: 0.5, stagger: 0.08,
-          ease: 'power2.out', clearProps: 'opacity,transform'
+          opacity: 0, y: 10, duration: 0.28, stagger: 0.05,
+          ease: 'power3.out', clearProps: 'opacity,transform'
         });
       }
 
@@ -7417,7 +7611,7 @@
         state.motion = true;
         window.Motion.animate(card,
           { opacity: [0, 1], transform: ['translateY(8px)', 'translateY(0px)'] },
-          { duration: 0.45, delay: 0.15, ease: [0.22, 1, 0.36, 1] });
+          { duration: 0.28, delay: 0.1, ease: [0.22, 1, 0.36, 1] });
       }
 
       if (window.Lenis && windowScrollable) {
@@ -7427,6 +7621,82 @@
       } else {
         state.lenis = 'inactive-no-window-scroll';
       }
+
+      /* Elemen dari tombol: catat titik tengah tombol terakhir yang
+         ditekan/diklik (capture, sebelum handler Alpine membuka
+         modal/popover), lalu saat modal/popover tampil animasikan
+         dari titik itu. Tanpa tombol segar (dibuka programatis /
+         keyboard jauh), elemen muncul dari tengahnya sendiri. */
+      var lastOrigin = null;
+      function captureOrigin(e) {
+        var t = e.target && e.target.closest &&
+          e.target.closest('button, a, [role="button"]');
+        if (!t || t.disabled) return;
+        var r = t.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        lastOrigin = {
+          x: r.left + r.width / 2, y: r.top + r.height / 2,
+          at: Date.now()
+        };
+      }
+      document.addEventListener('pointerdown', captureOrigin, true);
+      document.addEventListener('click', captureOrigin, true);
+
+      function animateFromButton(el) {
+        if (reducedMq.matches || !el.animate) return;
+        var r = el.getBoundingClientRect();
+        if (r.width < 10 || r.height < 10) return;
+        var fresh = lastOrigin && Date.now() - lastOrigin.at < 2000;
+        var o = fresh ? lastOrigin
+          : { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        var ox = o.x - r.left, oy = o.y - r.top;
+        // Geser awal hanya sebagian jarak ke tombol (maks 56px):
+        // terbaca berangkat dari tombol tanpa terbang melintasi layar.
+        var clamp = function (v) { return Math.max(-56, Math.min(56, v)); };
+        var dx = clamp((o.x - (r.left + r.width / 2)) * 0.18);
+        var dy = clamp((o.y - (r.top + r.height / 2)) * 0.18);
+        // Circular reveal: lingkaran mulai tepat di tepi elemen yang
+        // terdekat tombol (atau 28px bila tombol di dalam elemen),
+        // membesar sampai menutup sudut terjauh.
+        var nearX = Math.max(r.left - o.x, 0, o.x - r.right);
+        var nearY = Math.max(r.top - o.y, 0, o.y - r.bottom);
+        var startR = Math.max(28, Math.hypot(nearX, nearY) + 8);
+        var endR = Math.hypot(
+          Math.max(ox, r.width - ox), Math.max(oy, r.height - oy)) + 8;
+        el.style.transformOrigin = ox + 'px ' + oy + 'px';
+        el.animate([
+          { opacity: 0,
+            transform: 'translate(' + dx + 'px, ' + dy + 'px) scale(0.94)',
+            clipPath: 'circle(' + startR + 'px at ' + ox + 'px ' + oy + 'px)' },
+          { opacity: 1,
+            transform: 'translate(0px, 0px) scale(1)',
+            clipPath: 'circle(' + endR + 'px at ' + ox + 'px ' + oy + 'px)' }
+        ], { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+      }
+
+      function maybeAnimate(el) {
+        if (!el) return;
+        var visible = getComputedStyle(el).display !== 'none' &&
+          el.getBoundingClientRect().width > 0;
+        var was = el.__lokaWasVisible;
+        el.__lokaWasVisible = visible;
+        if (visible && !was) animateFromButton(el);
+      }
+      var observer = new MutationObserver(function (mutations) {
+        mutations.forEach(function (m) {
+          var t = m.target;
+          if (!t.classList) return;
+          if (t.classList.contains('loka-modal-backdrop')) {
+            maybeAnimate(t.querySelector('.loka-modal-card'));
+          } else if (t.hasAttribute && t.hasAttribute('data-loka-origin')) {
+            maybeAnimate(t);
+          }
+        });
+      });
+      observer.observe(document.body, {
+        subtree: true, attributes: true, attributeFilter: ['style', 'class']
+      });
+      state.origin = 'active';
     });
   </script>
 </body>

@@ -24,9 +24,16 @@ lepas_wake_lock() {
     fi
 }
 
-trap lepas_wake_lock EXIT
-trap 'lepas_wake_lock; exit 130' INT
-trap 'lepas_wake_lock; exit 143' TERM
+SERVER_PID=""
+bersihkan() {
+    if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
+        kill "$SERVER_PID" 2>/dev/null || true
+    fi
+    lepas_wake_lock
+}
+trap bersihkan EXIT
+trap 'bersihkan; exit 130' INT
+trap 'bersihkan; exit 143' TERM
 
 pasang_wake_lock() {
     if command -v termux-wake-lock >/dev/null 2>&1; then
@@ -184,9 +191,10 @@ fi
 
 pasang_wake_lock
 
-echo "[LOKA] Menjalankan server di port 8088..."
+PORT="${LOKA_PORT:-8088}"
+echo "[LOKA] Menjalankan server di port $PORT..."
 cd "$LOKA_DIR"
-python3 agent/server.py &
+python3 -u agent/server.py &
 SERVER_PID=$!
 
 # Tunggu server aktif
@@ -201,11 +209,12 @@ if ! kill -0 $SERVER_PID 2>/dev/null; then
     exit 1
 fi
 
-if curl -s http://127.0.0.1:8088/api/status > /dev/null; then
-    echo "[LOKA] ✅ Berhasil! Buka browser di: http://127.0.0.1:8088"
+if ! command -v curl >/dev/null 2>&1 || curl -s "http://127.0.0.1:$PORT/api/status" > /dev/null; then
+    echo "[LOKA] ✅ Berhasil! Buka browser di: http://127.0.0.1:$PORT"
     echo "[LOKA] Server PID: $SERVER_PID"
     # Wait agar proses tetap jalan
     wait $SERVER_PID
+    SERVER_PID=""
 else
     echo "[LOKA] ❌ Gagal memulai server. Cek log di atas."
     exit 1

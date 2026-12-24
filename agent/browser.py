@@ -217,6 +217,8 @@ class WSClient:
         self.sock.sendall(req.encode())
         buf = b""
         while b"\r\n\r\n" not in buf:
+            if len(buf) > 65536:
+                raise RuntimeError("handshake WebSocket gagal: header terlalu besar")
             chunk = self.sock.recv(4096)
             if not chunk:
                 raise RuntimeError("handshake WebSocket gagal: koneksi putus")
@@ -237,7 +239,9 @@ class WSClient:
                 break
         if accept != expect:
             raise RuntimeError("handshake WebSocket gagal: Sec-WebSocket-Accept tidak cocok")
-        self.buf = b""
+        # Frame yang kebetulan tiba dalam paket yang sama dengan
+        # header handshake tidak boleh dibuang.
+        self.buf = buf.split(b"\r\n\r\n", 1)[1]
         self.next_id = 0
 
     def _recv_exact(self, n):
@@ -260,6 +264,8 @@ class WSClient:
                 ln = struct.unpack(">H", self._recv_exact(2))[0]
             elif ln == 127:
                 ln = struct.unpack(">Q", self._recv_exact(8))[0]
+            if ln > 20_000_000:
+                raise RuntimeError("frame WebSocket terlalu besar")
             if b2 & 0x80:
                 self._recv_exact(4)
             payload = self._recv_exact(ln) if ln else b""
@@ -269,6 +275,8 @@ class WSClient:
             if op == 8:
                 raise RuntimeError("websocket ditutup server")
             parts += payload
+            if len(parts) > 20_000_000:
+                raise RuntimeError("pesan WebSocket terlalu besar")
             if fin:
                 return parts.decode("utf-8", "replace")
 
@@ -328,7 +336,7 @@ class Browser:
         url = "http://127.0.0.1:%d%s" % (self.cdp_port, path)
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode())
+            return json.loads(r.read(1_000_001).decode())
 
     def connect(self):
         if self.auto_ensure:
@@ -416,7 +424,16 @@ class Browser:
         u = (url or "").strip()
         if not u:
             raise ValueError("URL kosong")
-        host = (urllib.parse.urlparse(u).hostname or "").lower()
+        parsed = urllib.parse.urlparse(u)
+        # Kunci cache harus skema+host+port: cache per-host saja
+        # membuat file://host / chrome://host lolos setelah
+        # https://host pernah divalidasi.
+        try:
+            _port = parsed.port
+        except ValueError:
+            raise ValueError("port URL tidak valid: %s" % u)
+        host = ((parsed.scheme or "").lower(),
+                (parsed.hostname or "").lower(), _port)
         now = time.time()
         ent = self._url_cache.get(host)
         if ent and now - ent[0] < 60:
@@ -514,7 +531,7 @@ class Browser:
         self._ensure_page()
         val = self._evaluate(
             "({title: document.title, url: location.href, "
-            "text: (document.body ? document.body.innerText : '')})")
+            "text: (document.body ? document.body.innerText.slice(0, 20000) : '')})")
         if not isinstance(val, dict):
             return "Halaman kosong."
         # Jangan tampilkan isi halaman yang URL-nya tidak diizinkan
@@ -538,20 +555,29 @@ class Browser:
                 "tombol masuk, daftar, bayar, atau beli secara otomatis; "
                 "minta user melakukannya sendiri")
         self._ensure_page()
-        js = ("(() => { const q = %s; const els = [...document.querySelectorAll("
+        # Label tombol sebenarnya dicek SEBELUM klik, di JS yang sama
+        # (atomik): teks yang diminta model bisa beda dari label di
+        # halaman, dan klik yang sudah terjadi tidak bisa dibatalkan.
+        _blocked_js = json.dumps([rx.pattern for rx in _BLOCKED_CLICK_RES])
+        js = ("(() => { const q = %s; const blocked = %s.map(p => new RegExp(p)); "
+              "const els = [...document.querySelectorAll("
               "'a, button, input[type=submit], input[type=button], [role=button]')]; "
               "const el = els.find(e => (e.innerText || e.value || '').toLowerCase()"
               ".includes(q) && e.offsetParent !== null); "
               "if (!el) return {found: false}; "
+              "const label = (el.innerText || el.value || '').trim(); "
+              "const low = label.toLowerCase(); "
+              "if (low === 'pesan' || low.startsWith('pesan ') || blocked.some(rx => rx.test(low))) "
+              "return {found: true, blocked: true, tag: el.tagName, text: label.slice(0, 120), href: el.href || ''}; "
               "el.scrollIntoView({block: 'center'}); el.click(); "
-              "return {found: true, tag: el.tagName, text: (el.innerText || el.value || '').trim().slice(0, 120), "
-              "href: el.href || ''}; })()" % json.dumps(text.lower()))
+              "return {found: true, tag: el.tagName, text: label.slice(0, 120), "
+              "href: el.href || ''}; })()" % (json.dumps(text.lower()), _blocked_js))
         val = self._evaluate(js)
         if not isinstance(val, dict) or not val.get("found"):
             raise RuntimeError("tidak ketemu tombol/link berisi: %s" % text)
-        # Larangan juga berlaku untuk label tombol yang sebenarnya diklik
-        # (teks yang diminta model bisa berbeda dari label di halaman).
-        if _click_blocked(val.get("text", "")):
+        # Backstop: JS di atas sudah menolak sebelum klik; cek ulang
+        # di sini untuk berjaga-jaga.
+        if val.get("blocked") or _click_blocked(val.get("text", "")):
             raise RuntimeError(
                 "tombol login/daftar/pembayaran ditolak — tombol yang "
                 "ditemukan (%s) adalah aksi login/pembayaran" % val.get("text", ""))
@@ -664,8 +690,13 @@ class Browser:
         self.shots_dir.mkdir(parents=True, exist_ok=True)
         self._shot_n += 1
         safe = re.sub(r"[^A-Za-z0-9_-]+", "-", (name or "shot")).strip("-") or "shot"
-        fname = "%s_%s_%d.png" % (
-            time.strftime("%Y%m%d_%H%M%S"), safe[:30], self._shot_n)
+        # Token acak: rute /browser-shots/ tidak memakai header kunci
+        # (tag <img> tidak bisa mengirimnya), jadi nama file tidak
+        # boleh bisa ditebak dari jam saja.
+        import secrets as _secrets
+        fname = "%s_%s_%d_%s.png" % (
+            time.strftime("%Y%m%d_%H%M%S"), safe[:30], self._shot_n,
+            _secrets.token_hex(6))
         (self.shots_dir / fname).write_bytes(data)
         return {"file": fname, "url": "/browser-shots/" + fname,
                 "bytes": len(data)}

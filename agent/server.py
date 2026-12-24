@@ -33,6 +33,15 @@ _START = time.time()  # untuk uptime di /api/status
 # stays open as before (localhost only since the 127.0.0.1 bind change)
 # and a warning is printed at startup.
 API_KEY = os.environ.get("LOKA_API_KEY", "")
+# Host yang boleh mengakses server ini. Default hanya loopback:
+# tanpa cek Host, situs jahat bisa memakai DNS rebinding (domainnya
+# resolve ke 127.0.0.1) untuk membaca API lokal dari browser korban,
+# dan form cross-origin bisa menembak POST tanpa kunci (CSRF).
+# Di belakang reverse proxy / tunnel dengan nama host sendiri, isi
+# LOKA_ALLOWED_HOSTS="loka.contoh.com,192.168.1.10" (tanpa port).
+_ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"} | {
+    h.strip().lower().rstrip(".")
+    for h in os.environ.get("LOKA_ALLOWED_HOSTS", "").split(",") if h.strip()}
 WEB_DIR = Path(__file__).parent.parent / "web"
 DATA_DIR = Path(__file__).parent.parent / "data"
 DATA_DIR.mkdir(exist_ok=True)
@@ -105,6 +114,7 @@ WORKFLOW_CONFIG_PATH = WORKFLOW_DIR / "config.json"
 WORKFLOW_DATA_DIR = WORKFLOW_DIR / "data"
 WORKFLOW_STATE = {"runs": {}}  # workflow_id -> ringkasan run terakhir
 WORKFLOW_LOCK = threading.Lock()
+_WORKFLOW_RUNNING = set()  # workflow_id yang sedang berjalan (anti dobel)
 
 
 def _wf_load_config():
@@ -235,6 +245,19 @@ def _wf_append_workflow_chat(workflow_name, digest_text):
 
 
 def _wf_run_in_thread(workflow_id):
+    import workflow_runner
+    with WORKFLOW_LOCK:
+        if workflow_id in _WORKFLOW_RUNNING:
+            return {"status": "berjalan"}
+        _WORKFLOW_RUNNING.add(workflow_id)
+    try:
+        return _wf_run_once(workflow_id)
+    finally:
+        with WORKFLOW_LOCK:
+            _WORKFLOW_RUNNING.discard(workflow_id)
+
+
+def _wf_run_once(workflow_id):
     import workflow_runner
     with WORKFLOW_LOCK:
         WORKFLOW_STATE["runs"][workflow_id] = {
@@ -418,11 +441,56 @@ class _SplitTimeoutHTTPSHandler(urllib.request.HTTPSHandler):
                             check_hostname=self._check_hostname)
 
 
+class _ProviderRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Redirect provider divalidasi ulang (endpoint awal yang sah bisa
+    30x ke metadata/link-local) dan header kredensial dibuang bila
+    host berubah atau https turun ke http."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        _validate_provider_endpoint(target)
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            old = urllib.parse.urlparse(req.full_url)
+            new = urllib.parse.urlparse(target)
+            if (old.hostname or "").lower() != (new.hostname or "").lower() \
+                    or (old.scheme == "https" and new.scheme == "http"):
+                for hdr_dict in (new_req.headers, new_req.unredirected_hdrs):
+                    for k in [k for k in list(hdr_dict)
+                              if k.lower() in ("authorization", "x-goog-api-key",
+                                               "x-api-key", "cookie")]:
+                        del hdr_dict[k]
+        return new_req
+
+
 def _provider_opener():
     """Opener urllib untuk panggilan provider chat: connect-timeout
     dari req.timeout, read-timeout dari _SplitTimeout*Connection."""
-    return urllib.request.build_opener(_SplitTimeoutHTTPHandler(),
+    return urllib.request.build_opener(_ProviderRedirectHandler(),
+                                       _SplitTimeoutHTTPHandler(),
                                        _SplitTimeoutHTTPSHandler())
+
+
+def _is_gemini_native(base_url):
+    """Endpoint Gemini native = host generativelanguage.googleapis.com
+    persis (bukan substring di path host lain, yang bisa memancing
+    kunci terkirim ke host asing) dan bukan jalur /openai."""
+    try:
+        p = urllib.parse.urlparse(base_url)
+    except Exception:
+        return False
+    return ((p.hostname or "").lower() == "generativelanguage.googleapis.com"
+            and "/openai" not in (p.path or ""))
+
+
+def _safe_int(v):
+    try:
+        return int(v or 0)
+    except Exception:
+        try:
+            return int(float(v))
+        except Exception:
+            return 0
 
 
 def _restart_server_later(delay=1.0):
@@ -459,8 +527,51 @@ def _shutdown_server_later(delay=1.0):
 
 
 class GatewayHandler(BaseHTTPRequestHandler):
+    timeout = 120  # soket diam >120 dtk diputus (slowloris)
+    _response_started = False
+
     def log_message(self, format, *args):
         pass
+
+    def handle_one_request(self):
+        # Satu guard untuk semua handler: exception tak tertangkap di
+        # satu endpoint tidak boleh memutus koneksi tanpa respons
+        # (klien melihat "connection closed", bukan error JSON).
+        self._response_started = False
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            self.close_connection = True
+            print(f"[server] handler error: {type(e).__name__}: {e}")
+            if not self._response_started:
+                try:
+                    self._json({"error": "kesalahan internal server"}, 500)
+                except Exception:
+                    pass
+
+    def _host_ok(self):
+        """Host header harus loopback / LOKA_ALLOWED_HOSTS, dan Origin
+        (bila ada, dari browser) harus host yang sama-sama diizinkan.
+        Ini menutup DNS rebinding + CSRF form cross-origin ke server
+        lokal; klien non-browser tanpa Origin tetap jalan."""
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host.startswith("["):
+            hostname = host[1:].split("]", 1)[0]
+        else:
+            hostname = host.rsplit(":", 1)[0] if ":" in host else host
+        if hostname and hostname.rstrip(".") not in _ALLOWED_HOSTS:
+            return False
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            try:
+                ohost = (urllib.parse.urlparse(origin).hostname or "").lower()
+            except Exception:
+                return False
+            if ohost.rstrip(".") not in _ALLOWED_HOSTS:
+                return False
+        return True
 
     def _cors_origin(self):
         """Origin yang boleh membaca respons API: hanya loopback
@@ -475,7 +586,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             host = (urllib.parse.urlparse(origin).hostname or "").lower().rstrip(".")
         except Exception:
             return None
-        if host in ("127.0.0.1", "localhost", "::1"):
+        if host in _ALLOWED_HOSTS:
             return origin
         return None
 
@@ -539,6 +650,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         return "Loka"
 
     def send_response(self, code, message=None):
+        self._response_started = True
         super().send_response(code, message)
         for _k, _v in self.SECURITY_HEADERS.items():
             self.send_header(_k, _v)
@@ -589,6 +701,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
         return f"{chat_id}|{_fp}"
 
     def do_OPTIONS(self):
+        if not self._host_ok():
+            self._json({"error": "host tidak diizinkan"}, 403)
+            return
         self.send_response(200)
         origin = self._cors_origin()
         if origin:
@@ -660,6 +775,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
         # LOKA-2-F27: HEAD minimal — header yang sama seperti GET
         # (termasuk security headers via send_response) untuk rute
         # statis yang dikenal, tanpa body; 404 untuk path tak dikenal.
+        if not self._host_ok():
+            self._json({"error": "host tidak diizinkan"}, 403)
+            return
         path = urllib.parse.urlparse(self.path).path
         target = self._head_static(path)
         if target is None:
@@ -678,6 +796,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
         # LOKA-1-F39: potong query DAN fragment dari path (seperti
         # do_POST yang memakai urlparse) — "/images/x.jpg#y" tidak
         # lagi jadi 404 palsu karena suffix terbaca ".jpg#y".
+        if not self._host_ok():
+            self._json({"error": "host tidak diizinkan"}, 403)
+            return
         path = urllib.parse.urlparse(self.path).path
         if path.startswith("/api/") and path != "/api/status" and not self._authorized():
             self._json({"error": "unauthorized: kirim header X-Loka-Key"}, 401)
@@ -1118,10 +1239,21 @@ class GatewayHandler(BaseHTTPRequestHandler):
         # Parse path
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        if not self._host_ok():
+            self._json({"error": "host tidak diizinkan"}, 403)
+            return
+        # Auth SEBELUM body dibaca: request tanpa kunci tidak boleh
+        # memaksa server menampung body 55 MB ke memori dulu.
+        if path.startswith("/api/") and not self._authorized():
+            self._json({"error": "unauthorized: kirim header X-Loka-Key"}, 401)
+            return
         try:
             length = int(self.headers.get("Content-Length", 0))
         except ValueError:
             length = 0
+        if length < 0:
+            self._json({"error": "Content-Length tidak valid"}, 400)
+            return
         # Tolak body raksasa SEBELUM dibaca — restore zip maks 50 MB,
         # jadi 55 MB sudah longgar; tanpa ini satu POST besar bisa
         # menghabiskan memori/benang server.
@@ -1141,10 +1273,6 @@ class GatewayHandler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 self._json({"error": "body JSON harus objek"}, 400)
                 return
-
-        if path.startswith("/api/") and not self._authorized():
-            self._json({"error": "unauthorized: kirim header X-Loka-Key"}, 401)
-            return
 
         if path == "/api/backup/restore":
             # POST /api/backup/restore — pulihkan data/ dari file .zip
@@ -1187,9 +1315,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/test-provider":
-            endpoint = body.get("endpoint", "https://api.openai.com/v1").rstrip('/')
-            api_key = body.get("apiKey", "")
-            model = body.get("model", "gpt-4o")
+            endpoint = str(body.get("endpoint") or "https://api.openai.com/v1").rstrip('/')
+            api_key = str(body.get("apiKey") or "")
+            model = str(body.get("model") or "gpt-4o")
             
             if not api_key:
                 self._json({"success": False, "error": "API Key kosong. Masukkan API Key yang valid."})
@@ -1208,24 +1336,29 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # endpoint Gemini native (tanpa /openai). (2) Kembalikan
             # cuplikan jawaban model ("reply") supaya UI bisa menampilkan
             # bukti tes berhasil, bukan cuma "success: true".
-            is_gemini_native = ("generativelanguage.googleapis.com" in endpoint
-                                and "/openai" not in endpoint)
+            is_gemini_native = _is_gemini_native(endpoint)
             try:
                 if is_gemini_native:
-                    req_url = f"{endpoint}/models/{model or 'gemini-2.0-flash'}:generateContent?key={api_key}"
+                    # Kunci lewat header, bukan query ?key= (query
+                    # gampang bocor ke log/proxy); model di-quote
+                    # supaya tidak bisa menyuntik path lain.
+                    req_url = (f"{endpoint}/models/"
+                               f"{urllib.parse.quote(model or 'gemini-2.0-flash', safe='')}"
+                               f":generateContent")
                     req_data = {
                         "contents": [{"role": "user", "parts": [{"text": "ping"}]}]
                     }
                     req = urllib.request.Request(
                         req_url,
                         data=json.dumps(req_data).encode('utf-8'),
-                        headers={"Content-Type": "application/json"},
+                        headers={"Content-Type": "application/json",
+                                 "x-goog-api-key": api_key},
                         method="POST"
                     )
                     start_t = time.time()
-                    with urllib.request.urlopen(req, timeout=8) as resp:
+                    with _provider_opener().open(req, timeout=8) as resp:
                         elapsed = int((time.time() - start_t) * 1000)
-                        reply = _extract_test_reply(resp.read(), gemini=True)
+                        reply = _extract_test_reply(resp.read(1_000_001), gemini=True)
                         self._json({"success": True, "latency": elapsed, "reply": reply, "model": model})
                         return
                 else:
@@ -1246,9 +1379,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
                         method="POST"
                     )
                     start_t = time.time()
-                    with urllib.request.urlopen(req, timeout=8) as resp:
+                    with _provider_opener().open(req, timeout=8) as resp:
                         elapsed = int((time.time() - start_t) * 1000)
-                        reply = _extract_test_reply(resp.read(), gemini=False)
+                        reply = _extract_test_reply(resp.read(1_000_001), gemini=False)
                         self._json({"success": True, "latency": elapsed, "reply": reply, "model": model})
                         return
             except Exception as e:
@@ -1275,11 +1408,14 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # - research: alat web saja (fetch/browser) — file project
             #   tidak dibaca.
             # - autonomous / instant / lainnya: putaran penuh (semua alat).
-            _mode = (mode or "instant").strip().lower()
+            if not isinstance(msg, str):
+                self._json({"error": "message harus teks"}, 400)
+                return
+            _mode = str(mode or "instant").strip().lower()
             think = body.get("think", True)
             search = body.get("search", False)
-            chat_id = body.get("chat_id", "default")
-            action = body.get("action", "chat")
+            chat_id = str(body.get("chat_id") or "default")[:100]
+            action = str(body.get("action") or "chat")
 
             # LOKA-1-F43: tolak pesan > 10.000 karakter dengan 400
             # SEBELUM disimpan ke messages.json — pesan yang ditolak
@@ -1291,7 +1427,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # Perintah lokal /gambar — ditangani server-side tanpa LLM
             # (tidak memakai provider chat, tidak memakai kuota token).
             # Format: /gambar <prompt> [--ukuran 1024x1024]
-            if isinstance(msg, str) and msg.strip().startswith("/gambar"):
+            if msg.strip() == "/gambar" or msg.strip().startswith("/gambar "):
                 _g_rest = msg.strip()[len("/gambar"):].strip()
                 _g_size = "1024x1024"
                 _m_size = re.search(r"--(?:ukuran|size)[=\s]+(\d{3,4}x\d{3,4})", _g_rest)
@@ -1407,7 +1543,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # Perintah lokal /suara — ditangani server-side tanpa LLM
             # (tidak memakai provider chat, tidak memakai kuota token).
             # Format: /suara <teks> [--suara ardi|gadis|<nama voice>]
-            if isinstance(msg, str) and msg.strip().startswith("/suara"):
+            if msg.strip() == "/suara" or msg.strip().startswith("/suara "):
                 _s_rest = msg.strip()[len("/suara"):].strip()
                 _s_voice = None
                 _m_voice = re.search(r"--suara[=\s]+(\S+)", _s_rest)
@@ -1515,7 +1651,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # "lagi dibuat". Hasil dikirim ke sesi chat ini (+ Telegram)
             # oleh on_done saat job selesai/gagal (lihat video_gen).
             # Format: /video <prompt> [--durasi 4|6|8] [--rasio 16:9|9:16] [--model <id>]
-            if isinstance(msg, str) and msg.strip().startswith("/video"):
+            if msg.strip() == "/video" or msg.strip().startswith("/video "):
                 _v_rest = msg.strip()[len("/video"):].strip()
                 _v_dur = 8
                 _v_rasio = "16:9"
@@ -1805,10 +1941,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # lalu tier. Default: "capable" dulu buat jawaban, "cheap" buat
             # tugas ringan; body boleh minta tier: {"tier": "cheap"}.
             # Gagal di satu provider -> lanjut ke berikutnya (failover).
-            want_tier = (body.get("tier") or "").lower()
+            want_tier = str(body.get("tier") or "").lower()
             def _prov_rank(p):
-                prio = p.get("priority", 0) or 0
-                tier = (p.get("tier") or "capable").lower()
+                prio = _safe_int(p.get("priority", 0))
+                tier = str(p.get("tier") or "capable").lower()
                 if want_tier:
                     tier_rank = 0 if tier == want_tier else 1
                 else:
@@ -1817,12 +1953,13 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 # di dalam tier yang sama.
                 return (tier_rank, -prio)
             ordered_providers = sorted(
-                [p for p in all_providers if p.get("enabled")], key=_prov_rank)
+                [p for p in (all_providers if isinstance(all_providers, list) else [])
+                 if isinstance(p, dict) and p.get("enabled")], key=_prov_rank)
 
             # System prompt dihitung SEKALI (bukan per provider / per
             # putaran): project + daftar file + skill tidak berubah
             # selama chat ini.
-            _sys = (body.get("system_prompt") or "").strip()
+            _sys = str(body.get("system_prompt") or "").strip()[:20000]
             if not _sys:
                 try:
                     from models import get_active
@@ -1832,7 +1969,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # Konteks project aktif: ditempel di depan system prompt
             # supaya model tahu project yang sedang dikerjakan.
             _proj = None
-            _proj_id = (body.get("project_id") or "").strip()
+            _proj_id = str(body.get("project_id") or "").strip()
             if _proj_id:
                 try:
                     from projects_api import get_project
@@ -1928,9 +2065,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             #   deteksi niat; kalau pesan berisi URL, Web Fetch dulu
             #   (paling ringan), baru Browser.
             _msg_text = (body.get("message") or "")
-            _explicit_skill = (body.get("skill") or "").strip()
-            _hint_skill = (body.get("skill_hint") or "").strip()
-            _proj_has_folder = bool(_proj and (_proj.get("folder") or "").strip())
+            _explicit_skill = str(body.get("skill") or "").strip()
+            _hint_skill = str(body.get("skill_hint") or "").strip()
+            _proj_has_folder = bool(_proj and str(_proj.get("folder") or "").strip())
             _allow_hint = True
             if "/browser" in _msg_text and _browser_enabled:
                 _skill_names = ["browser"]
@@ -2011,7 +2148,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
             try:
                 _t = body.get("temperature")
                 if _t is not None:
-                    _temp = max(0.0, min(2.0, float(_t)))
+                    _temp = float(_t)
+                    _temp = max(0.0, min(2.0, _temp)) if math.isfinite(_temp) else None
             except Exception:
                 pass
 
@@ -2020,10 +2158,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
             def _call_once():
                 _opener = _provider_opener()
                 for prov in ordered_providers:
-                    provider_name = prov.get("name", "Unknown")
-                    base_url = prov.get("base_url", "").rstrip("/")
-                    api_key = prov.get("api_key", "")
-                    model = prov.get("model", "default")
+                    provider_name = str(prov.get("name") or "Unknown")
+                    base_url = str(prov.get("base_url") or "").rstrip("/")
+                    api_key = str(prov.get("api_key") or "")
+                    model = str(prov.get("model") or "default")
                     if not base_url:
                         continue
                     # PERBAIKAN 2026-11-30: routing Gemini disamakan
@@ -2032,8 +2170,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     # bukan /chat/completions (yang selalu 404 di sana).
                     # Provider lain (Groq/OpenRouter/DeepSeek/nano) tidak
                     # berubah: tetap /chat/completions.
-                    is_gemini_native = ("generativelanguage.googleapis.com" in base_url
-                                        and "/openai" not in base_url)
+                    is_gemini_native = _is_gemini_native(base_url)
                     try:
                         # Kirim 10 pesan terakhir (termasuk yang baru
                         # ditambah) supaya model ingat konteks percakapan.
@@ -2057,13 +2194,14 @@ class GatewayHandler(BaseHTTPRequestHandler):
                                 payload["systemInstruction"] = {"parts": [{"text": _sys}]}
                             if _temp is not None:
                                 payload["generationConfig"] = {"temperature": _temp}
+                            headers["x-goog-api-key"] = api_key
                             req = urllib.request.Request(
-                                f"{base_url}/models/{gemini_model}:generateContent?key={api_key}",
+                                f"{base_url}/models/{urllib.parse.quote(gemini_model, safe='')}:generateContent",
                                 data=json.dumps(payload).encode(),
                                 headers=headers, method="POST")
                             with _opener.open(req, timeout=CHAT_CONNECT_TIMEOUT) as resp:
                                 if resp.status == 200:
-                                    resp_data = json.loads(resp.read().decode())
+                                    resp_data = json.loads(resp.read(2_000_001).decode())
                                     cands = resp_data.get("candidates") or []
                                     parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
                                     _r = (parts[0].get("text") or "") if parts else "No content"
@@ -2092,8 +2230,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
                                 headers=headers, method="POST")
                             with _opener.open(req, timeout=CHAT_CONNECT_TIMEOUT) as resp:
                                 if resp.status == 200:
-                                    resp_data = json.loads(resp.read().decode())
-                                    _r = resp_data.get("choices", [{}])[0].get("message", {}).get("content", "No content")
+                                    resp_data = json.loads(resp.read(2_000_001).decode())
+                                    _choices = resp_data.get("choices") or [{}]
+                                    _r = (_choices[0].get("message") or {}).get("content") or "No content"
                                     return _r, (resp_data.get("usage", {}) or {}), prov
                     except Exception as e:
                         # Failover: catat kenapa provider ini gagal
@@ -2155,7 +2294,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     break
                 reply, selected_provider = _r, _sp
                 for _k in _usage_sum:
-                    _usage_sum[_k] += int((_u or {}).get(_k, 0) or 0)
+                    _usage_sum[_k] += _safe_int((_u or {}).get(_k, 0))
                 usage = dict(_usage_sum)
                 _want = _extract_read_requests(_r)
                 _bacts = []
@@ -2295,9 +2434,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     _line = {"date": _dt.now().strftime("%Y-%m-%d"), "time": _dt.now().strftime("%H:%M"),
                              "provider": pname, "model": selected_provider.get("model", ""),
                              "tier": selected_provider.get("tier", "capable"),
-                             "prompt_tokens": int(usage.get("prompt_tokens", 0) or 0),
-                             "completion_tokens": int(usage.get("completion_tokens", 0) or 0),
-                             "total_tokens": int(usage.get("total_tokens", 0) or 0)}
+                             "prompt_tokens": _safe_int(usage.get("prompt_tokens", 0)),
+                             "completion_tokens": _safe_int(usage.get("completion_tokens", 0)),
+                             "total_tokens": _safe_int(usage.get("total_tokens", 0))}
                     with _ledger.open("a", encoding="utf-8") as _f:
                         _f.write(json.dumps(_line, ensure_ascii=False) + "\n")
                 except Exception:
@@ -2377,7 +2516,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             if isinstance(prios, dict) and prios:
                 provs = read_providers()
                 for p in provs:
-                    if p.get("id") in prios:
+                    if isinstance(p, dict) and p.get("id") in prios:
                         try:
                             p["priority"] = int(prios[p["id"]])
                         except Exception:
@@ -2389,11 +2528,12 @@ class GatewayHandler(BaseHTTPRequestHandler):
         elif path == "/api/projects":
             # Buat project baru (dipakai menu Pilih Project di Web UI).
             from projects_api import add_project
-            name = (body.get("name") or "").strip()
+            name = str(body.get("name") or "").strip()
             if not name:
                 self._json({"error": "nama project wajib diisi"}, 400)
                 return
-            p = add_project(name, body.get("description", ""), body.get("tech", ""), body.get("folder", ""))
+            p = add_project(name, str(body.get("description") or ""),
+                            str(body.get("tech") or ""), str(body.get("folder") or ""))
             self._json({"ok": True, "project": p})
         elif path == "/api/backup/data":
             # POST /api/backup/data — arsipkan seluruh folder data/ Loka
@@ -2463,7 +2603,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # /api/projects/<id> dengan body {"action": "select"|"delete"}.
             from projects_api import set_active, delete_project, read_projects
             pid = path.split("/")[-1]
-            action = (body.get("action") or "").strip()
+            action = str(body.get("action") or "").strip()
             if action == "select":
                 p = set_active(pid)
                 if not p:
@@ -2482,8 +2622,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
         elif path == "/api/workflow/config":
             cfg = _wf_load_config()
             tg = cfg.get("telegram", {}) if isinstance(cfg.get("telegram"), dict) else {}
-            token = (body.get("bot_token") or "").strip()
-            chat = (body.get("chat_id") or "").strip()
+            token = str(body.get("bot_token") or "").strip()
+            chat = str(body.get("chat_id") or "").strip()
             if token:
                 tg["bot_token"] = token
             if chat:
@@ -2495,13 +2635,14 @@ class GatewayHandler(BaseHTTPRequestHandler):
         elif path == "/api/workflow/workflows":
             import re as _re
             import workflow_runner
-            name = (body.get("name") or "Workflow Baru").strip()
-            cron = (body.get("cron") or "0 7 * * *").strip()
+            name = str(body.get("name") or "Workflow Baru").strip()[:120]
+            cron = str(body.get("cron") or "0 7 * * *").strip()
             if not workflow_runner.valid_cron(cron):
                 self._json({"error": "cron tidak valid: 5 kolom menit jam tgl bln hari, dukung */n dan rentang"}, 400)
                 return
-            urls = [u.strip() for u in (body.get("rss_urls") or []) if u.strip()]
-            template = (body.get("template") or "ai").strip()
+            _raw_urls = body.get("rss_urls") if isinstance(body.get("rss_urls"), list) else []
+            urls = [str(u).strip() for u in _raw_urls if str(u).strip()][:20]
+            template = str(body.get("template") or "ai").strip()
             if template not in ("ai", "garapan", "ai_pintar", "harga"):
                 template = "ai"
             if not urls and template not in ("ai_pintar", "harga"):
@@ -2571,8 +2712,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     WORKFLOW_STATE["runs"].pop(wid, None)
                 self._json({"ok": True, "deleted": wid})
                 return
-            new_cron = (body.get("cron") or "").strip()
-            new_rss = body.get("rss") or {}
+            new_cron = str(body.get("cron") or "").strip()
+            new_rss = body.get("rss") if isinstance(body.get("rss"), dict) else {}
             if new_cron:
                 if not workflow_runner.valid_cron(new_cron):
                     self._json({"error": "cron tidak valid: 5 kolom menit jam tgl bln hari, dukung */n dan rentang"}, 400)
@@ -2582,7 +2723,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                         s["cron"] = new_cron
             for s in wf.get("steps", []):
                 if s.get("type") == "rss" and s.get("name") in new_rss:
-                    url = (new_rss[s["name"]] or "").strip()
+                    url = str(new_rss[s["name"]] or "").strip()
                     if url:
                         s["url"] = url
             if "active" in body:
@@ -2755,7 +2896,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 if _missing:
                     self._json({"error": "file plugin tidak ditemukan: %s — pasang ulang paket Loka" % ", ".join(_missing)}, 500)
                     return
-            _plg.set_installed(_pid, _action == "install")
+            if not _plg.set_installed(_pid, _action == "install"):
+                self._json({"error": "gagal menyimpan registry plugin"}, 500)
+                return
             if _action == "uninstall" and _pid == "adb":
                 # LOKA-4-F13: copot mereset state launch in-memory
                 # (cooldown + jendela per-kunci + launch berjalan) —

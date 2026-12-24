@@ -110,17 +110,26 @@ def _gov_save():
         pass
 
 
+def _gov_num(v):
+    try:
+        n = float(v or 0)
+    except Exception:
+        return 0.0
+    return n if n == n and abs(n) != float("inf") else 0.0
+
+
 def _gov_check(host):
     """(boleh_jalan, pesan). False kalau host masih dalam masa backoff;
-    kalau boleh, tunggu jeda minimum sejak request terakhir ke host itu."""
+    kalau boleh, tunggu jeda minimum sejak request terakhir ke host itu.
+    Nilai rusak di file governor tidak boleh melempar exception."""
     now = _time.time()
-    st = _gov.get(host) or {}
-    until = float(st.get("backoff_until") or 0)
+    st = _gov.get(host) if isinstance(_gov.get(host), dict) else {}
+    until = _gov_num(st.get("backoff_until"))
     if now < until:
         return False, ("host %s sedang backoff sampai %s (kena 429/503 "
                        "sebelumnya)" % (host, _time.strftime(
                            "%H:%M", _time.localtime(until))))
-    last = float(st.get("last") or 0)
+    last = _gov_num(st.get("last"))
     wait = _MIN_INTERVAL - (now - last)
     if wait > 0:
         _time.sleep(wait)
@@ -132,11 +141,14 @@ def _gov_note(host, status):
     (0 kalau tidak ada). 429/503: backoff 60 dtk, ganda tiap gagal,
     maks 300 dtk. Sukses: reset backoff."""
     now = _time.time()
-    st = _gov.get(host) or {"last": 0, "backoff_until": 0, "fails": 0}
+    st = _gov.get(host) if isinstance(_gov.get(host), dict) else {}
+    st = {"last": _gov_num(st.get("last")),
+          "backoff_until": _gov_num(st.get("backoff_until")),
+          "fails": int(_gov_num(st.get("fails")))}
     st["last"] = now
     backoff = 0
     if status in (429, 503):
-        fails = int(st.get("fails") or 0) + 1
+        fails = int(_gov_num(st.get("fails"))) + 1
         st["fails"] = fails
         backoff = min(60 * (2 ** (fails - 1)), 300)
         st["backoff_until"] = now + backoff
@@ -144,6 +156,10 @@ def _gov_note(host, status):
         st["fails"] = 0
         st["backoff_until"] = 0
     _gov[host] = st
+    if len(_gov) > 500:  # governor tidak tumbuh tanpa batas
+        for _k in sorted(_gov, key=lambda k: _gov_num(
+                (_gov.get(k) or {}).get("last") if isinstance(_gov.get(k), dict) else 0))[:len(_gov) - 500]:
+            _gov.pop(_k, None)
     _gov_save()
     return backoff
 

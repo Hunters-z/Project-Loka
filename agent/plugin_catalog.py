@@ -28,6 +28,20 @@ _MAX_FILES = 10
 _MAX_FILE_BYTES = 200 * 1024
 _ALLOWED_DIRS = ("agent/", "data/skills/")
 _ALLOWED_EXTS = (".py", ".md")
+# Modul inti Loka tidak boleh ditimpa plugin jarak jauh: memasang
+# plugin yang kelihatan jinak tidak boleh mengganti server.py dkk
+# (persistensi kode penuh saat restart). Plugin membawa modulnya
+# sendiri dengan nama baru + skill .md.
+_CORE_MODULES = {
+    "agent/server.py", "agent/plugins.py", "agent/plugin_catalog.py",
+    "agent/providers_api.py", "agent/projects_api.py",
+    "agent/files_api.py", "agent/workflow_runner.py",
+    "agent/telegram_gateway.py", "agent/update_check.py",
+    "agent/skills.py", "agent/mem.py", "agent/models.py",
+    "agent/evidence.py", "agent/image_gen.py", "agent/video_gen.py",
+    "agent/voice_gen.py", "agent/adb_apps.py", "agent/browser.py",
+    "agent/chrome_android.py", "agent/webfetch.py",
+}
 _cache = {"at": 0, "result": None}
 
 
@@ -98,6 +112,13 @@ def _valid_install_path(path):
         return False
     if not p.endswith(_ALLOWED_EXTS):
         return False
+    # Normalisasi segmen "." / "//" sebelum cek modul inti, supaya
+    # agent/./server.py tidak lolos.
+    norm = "/".join(seg for seg in p.split("/") if seg not in ("", "."))
+    if norm in _CORE_MODULES:
+        return False
+    if norm.startswith("agent/") and norm.count("/") != 1:
+        return False
     return True
 
 
@@ -138,6 +159,26 @@ def validate_entry(raw, allowed_host=None):
         "description": str(raw.get("description") or "").strip(),
         "files": files,
     }
+
+
+class _CatalogRedirect(urllib.request.HTTPRedirectHandler):
+    """Redirect unduhan katalog/plugin hanya ke host yang sama dan
+    tanpa turun https->http: cek host URL awal saja tidak cukup,
+    host katalog bisa 30x ke host asing/internal."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        old = urllib.parse.urlparse(req.full_url)
+        new = urllib.parse.urlparse(target)
+        if new.scheme not in ("http", "https") \
+                or (new.hostname or "").lower() != (old.hostname or "").lower() \
+                or (old.scheme == "https" and new.scheme == "http"):
+            raise ValueError("redirect katalog ditolak: %s" % target[:120])
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _catalog_opener():
+    return urllib.request.build_opener(_CatalogRedirect())
 
 
 def _save_cache(result):
@@ -187,7 +228,7 @@ def fetch_catalog(force=False):
     try:
         req = urllib.request.Request(
             url, headers={"User-Agent": "Loka-Muse-plugin-catalog"})
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with _catalog_opener().open(req, timeout=10) as r:
             raw = json.loads(r.read(64 * 1024).decode("utf-8"))
     except Exception as e:
         cached = _load_cache_file()
@@ -237,14 +278,19 @@ def install_remote(entry):
     # LOKA-4-F11: validasi path DI SINI sebelum menulis apa pun —
     # entri mentah (bukan dari validate_entry) tidak boleh lolos
     # traversal. Normalisasi sama seperti validate_entry.
+    raw_files = entry.get("files") or []
+    if not isinstance(raw_files, list) or len(raw_files) > _MAX_FILES:
+        raise ValueError("daftar file plugin tidak valid / terlalu banyak")
     files = []
-    for f in (entry.get("files") or []):
+    for f in raw_files:
         if not isinstance(f, dict):
             raise ValueError("entri file plugin tidak valid")
         path = str(f.get("path") or "").strip().replace("\\", "/")
         url = str(f.get("url") or "").strip()
         if not path or not url or not _valid_install_path(path):
             raise ValueError("path file plugin ditolak: %r" % (path or "-"))
+        if any(x["path"] == path for x in files):
+            raise ValueError("path file plugin ganda: %r" % path)
         files.append({"path": path, "url": url})
     downloaded = []
     for f in files:
@@ -252,7 +298,7 @@ def install_remote(entry):
         req = urllib.request.Request(
             url, headers={"User-Agent": "Loka-Muse-plugin-install"})
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with _catalog_opener().open(req, timeout=15) as r:
                 data = r.read(_MAX_FILE_BYTES + 1)
         except Exception as e:
             raise ValueError("gagal mengunduh %s: %s" % (f["path"], e))
@@ -265,7 +311,11 @@ def install_remote(entry):
         downloaded.append((f["path"], text))
     written = []
     for path, text in downloaded:
-        dest = BASE_DIR / path
+        dest = (BASE_DIR / path).resolve()
+        try:
+            dest.relative_to(BASE_DIR.resolve())
+        except ValueError:
+            raise ValueError("path file plugin di luar project: %r" % path)
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists():
             # LOKA-4-F10: backup isi lama bila berbeda dengan yang

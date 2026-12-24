@@ -24,6 +24,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 CONFIG_PATH = BASE / "data" / "workflow" / "config.json"
 PROJECTS_PATH = BASE / "data" / "projects.json"
+OFFSET_PATH = BASE / "data" / "telegram_offset.json"
 MAX_MSG = 4096
 # Batas ukuran file Bot API — dicek via st_size SEBELUM read_bytes()
 # (F53) supaya file raksasa tidak dibaca ke memori lalu gagal upload.
@@ -132,7 +133,7 @@ def _tg_call(base, token, method, data=None, timeout=35):
     req = urllib.request.Request(url, data=body, method="POST",
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode())
+        return json.loads(resp.read(2_000_001).decode())
 
 
 def _active_project():
@@ -184,7 +185,7 @@ def _chat(port, api_key, text):
     else:
         _timeout = 60
     with urllib.request.urlopen(req, timeout=_timeout) as resp:
-        data = json.loads(resp.read().decode())
+        data = json.loads(resp.read(2_000_001).decode())
     content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
     images = data.get("images", []) or []
     audios = data.get("audios", []) or []
@@ -409,6 +410,22 @@ def _send_message(base, token, chat_id, text, timeout=20):
     return False
 
 
+def _load_offset():
+    try:
+        v = json.loads(OFFSET_PATH.read_text(encoding="utf-8")).get("offset")
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+    except Exception:
+        return 0
+
+
+def _save_offset(offset):
+    try:
+        OFFSET_PATH.parent.mkdir(parents=True, exist_ok=True)
+        OFFSET_PATH.write_text(json.dumps({"offset": int(offset)}), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def run_gateway(port=8088, api_key=None, base="https://api.telegram.org",
                 max_polls=None):
     """Loop polling getUpdates. Berhenti setelah max_polls (buat tes).
@@ -416,20 +433,31 @@ def run_gateway(port=8088, api_key=None, base="https://api.telegram.org",
     terkirim, False bila gateway tidak aktif / ada chunk yang gagal
     (LOKA-2-F33: pemanggil tidak lagi membuang kegagalan diam-diam)."""
     token, allowed_chat = _load_tg_config()
-    if not token:
+    if not token and max_polls is not None:
         print("[telegram] gateway tidak aktif: token/chat ID belum diisi "
               "(tab Workflow -> Atur Telegram).")
         return False
+    # Tanpa config: jangan mati permanen — user bisa mengisi token di
+    # Web UI kapan saja; gateway menunggu dan membaca ulang config
+    # (dulu harus restart server dulu supaya Telegram aktif).
+    while not token:
+        time.sleep(15)
+        token, allowed_chat = _load_tg_config()
     if api_key is None:
         api_key = os.environ.get("LOKA_API_KEY", "")
     print(f"[telegram] gateway aktif, hanya melayani chat {allowed_chat}.")
-    offset = 0
+    offset = _load_offset()
     polls = 0
     send_failed = False
     while True:
         if max_polls is not None and polls >= max_polls:
             return not send_failed
         polls += 1
+        _tok2, _chat2 = _load_tg_config()
+        if _tok2 and (_tok2 != token or _chat2 != allowed_chat):
+            token, allowed_chat = _tok2, _chat2
+            offset = 0
+            print("[telegram] config berubah — gateway memakai token/chat baru.")
         try:
             data = _tg_call(base, token, "getUpdates",
                             {"offset": offset, "timeout": 30}, timeout=35)
@@ -543,3 +571,6 @@ def run_gateway(port=8088, api_key=None, base="https://api.telegram.org",
                   "memajukan offset (tanpa update_id valid) — offset "
                   "dimajukan 1 secara defensif.")
             offset += 1
+        if offset != offset_before:
+            # Offset persisten: restart tidak memproses ulang pesan lama.
+            _save_offset(offset)

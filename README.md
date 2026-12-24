@@ -282,8 +282,9 @@ sama seperti endpoint `/api` lain.
 |---|---|---|
 | `LOKA_API_KEY` | env var | Kunci semua `/api/*` kecuali `/api/status` (header `X-Loka-Key` atau `Authorization: Bearer <key>`). Tanpa key, API tetap terbuka di localhost + peringatan di log. UI meminta key sekali lalu menyimpannya di localStorage; bila key salah, server menjawab 401 dan UI meminta key ulang (lihat Pemecahan masalah). |
 | `LOKA_PORT` | env var | Port server, default `8088`. |
+| `LOKA_ALLOWED_HOSTS` | env var | Host tambahan yang boleh mengakses server, dipisah koma, tanpa port (mis. `loka.contoh.com`). Default hanya loopback (`127.0.0.1`/`localhost`/`::1`): request dengan `Host`/`Origin` lain ditolak 403 (anti DNS-rebinding + CSRF ke server lokal). Isi ini hanya bila Loka di belakang reverse proxy/tunnel dengan nama host sendiri. |
 | Provider | Web UI atau `data/providers.json` | Tiap entri: `base_url`, `model`, `api_key`, `enabled: true`. Bisa dicampur: 9router-nano + langsung ke Groq/OpenRouter/DeepSeek. Failover berurutan otomatis kalau satu gagal (termasuk 429/kuota). Routing bertingkat: `tier` (`capable`/`cheap`) + `priority`. |
-| Telegram | Tab Workflow → kartu Telegram | Isi bot token (dari @BotFather) + chat ID. Tanpa itu workflow tetap jalan; digest tersimpan ke file. |
+| Telegram | Tab Workflow → kartu Telegram | Isi bot token (dari @BotFather) + chat ID. Tanpa itu workflow tetap jalan; digest tersimpan ke file. Gateway membaca ulang config secara berkala, jadi mengisi token tidak perlu restart server. |
 | Gemini | Provider OpenAI-compatible | Endpoint `https://generativelanguage.googleapis.com/v1beta/openai`, model `gemini-3.5-flash-lite` teruji jalan. |
 
 ## Fitur
@@ -311,7 +312,11 @@ sama seperti endpoint `/api` lain.
 - Ganti tema lewat tombol matahari/bulan di header atau
   **Pengaturan → Perilaku agent → Tema Tampilan** — berlaku untuk
   semua halaman (chat, provider, Skill Library, Workflow,
-  pengaturan, modal), seketika tanpa reload.
+  pengaturan, modal), tanpa reload. Tema baru menyebar sebagai
+  lingkaran dari tombol yang diklik (circular reveal, View
+  Transitions API); bila browser tidak mendukungnya atau
+  `prefers-reduced-motion` aktif, tema berganti seketika tanpa
+  animasi.
 - Pilihan tersimpan di browser (`localStorage` `loka_theme`);
   sebelum pernah memilih, tema mengikuti preferensi sistem.
 
@@ -486,7 +491,9 @@ Skill tambahan — pembuatnya dicantumkan di Skill Library (Pengaturan) sebagai 
   disembunyikan). Kode plugin berjalan dengan hak penuh Loka — pasang
   hanya dari sumber yang dipercaya. File plugin hanya diunduh dari
   host katalog resmi (`raw.githubusercontent.com`); URL absolut ke
-  host lain ditolak.
+  host lain ditolak, redirect ke host lain juga ditolak, dan plugin
+  jarak jauh tidak boleh menimpa modul inti Loka (`agent/server.py`
+  dan kawan-kawannya) — plugin membawa modulnya sendiri.
 - **Browser Agent**: pakai Chrome yang sudah ada di HP lewat ADB +
   CDP (`127.0.0.1:9222`), tanpa Chromium/Node/Playwright. Aksi:
   goto/extract/click/type/shot (maks 3 putaran, 8 aksi/blok, 120
@@ -578,8 +585,18 @@ plugins.json  # katalog plugin jarak jauh
 Animasi Web UI memakai GSAP 3.15.1 (lisensi standar GSAP),
 Motion 15.0.3 (MIT), dan Lenis 1.3.32 (MIT), disalin dari paket
 npm resmi ke `web/vendor/` (tanpa CDN, tetap jalan offline).
-GSAP menganimasikan entrance header/sidebar/composer dock dan
-Motion menganimasikan kartu composer; keduanya mati total saat
+Satu sistem motion premium untuk semua gerak: ease-out
+`cubic-bezier(0.22, 1, 0.36, 1)`, durasi 200–300ms, stagger 50ms
+antar elemen (poster empty state, nav sidebar, chip, isi modal,
+entrance GSAP header/sidebar/composer dock, kartu composer via
+Motion). Semua tombol mengecil ke skala 0,96 saat ditekan dan
+kembali dengan easing spring `cubic-bezier(0.34, 1.56, 0.64, 1)`
+260ms saat dilepas; tombol nonaktif tidak bergerak. Modal dan
+popover (provider, lampiran, menu `/skill`) muncul dari tombol
+yang diklik — titik asal di tombol itu, circular clip membesar
+dari sana selama 280ms — sekeluarga dengan circular reveal ganti
+tema (300ms dari tombol toggle, lihat Tema Tampilan). Semua
+gerak itu, termasuk skala tekan tombol, mati total saat
 `prefers-reduced-motion`. Layout Loka fixed `h-dvh` dengan scroll
 internal (chat/sidebar/inspector) sehingga window tidak scroll:
 Lenis dan ScrollTrigger terpasang tetapi hanya aktif bila window
@@ -588,7 +605,9 @@ benar-benar bisa scroll, dan container chat ditandai
 
 ## Backup & keamanan
 
-- Server hanya listen di `127.0.0.1`; semua `/api/*` (kecuali
+- Server hanya listen di `127.0.0.1` dan hanya menerima request
+  dengan `Host` loopback (atau host di `LOKA_ALLOWED_HOSTS`);
+  `Origin` browser dari situs lain ditolak. Semua `/api/*` (kecuali
   `/api/status`) butuh `LOKA_API_KEY`, dan unduhan `/backups/` juga
   butuh kunci yang sama (Web UI mengunduhnya lewat fetch + kunci,
   bukan tautan polos).
@@ -617,8 +636,10 @@ benar-benar bisa scroll, dan container chat ditandai
   eksternal.
 - SSRF guard: fetch/RSS/browser menolak URL jaringan dalam; download +
   field password ditolak.
-- File backup `.zip` berisi API key + token Telegram apa adanya —
-  simpan baik-baik, jangan dibagikan.
+- Backup Data `.zip` menghapus (redaksi) API key provider, token +
+  chat ID Telegram, dan field rahasia JSON lain sebelum diarsip —
+  isi ulang di Pengaturan setelah restore. Isi chat ikut apa adanya,
+  jadi arsip tetap jangan dibagikan ke siapa pun.
 - Loka tidak menjalankan shell dan tidak mengeksekusi migrasi DB —
   kalau diminta, model menulis rencana ke file, bukan mengeksekusinya.
   Pengecualian satu-satunya: konektor ADB (`/buka`) menjalankan dua

@@ -61,10 +61,23 @@ def resolve_in_root(root, rel):
     return target
 
 
+_BLOCKED_NAMES = {".env", ".npmrc", ".netrc", ".git-credentials",
+                  "credentials.json", "id_rsa", "id_dsa", "id_ecdsa",
+                  "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk"}
+_BLOCKED_DIRS = {".ssh", ".aws", ".gnupg", ".kube", ".docker"}
+
+
 def _is_blocked(target):
     # Suffix tidak cukup: Path(".env").suffix == "" (dianggap nama file,
-    # bukan ekstensi), jadi .env lolos cek suffix. Cek nama juga.
-    if target.name == ".env" or target.name.startswith(".env."):
+    # bukan ekstensi), jadi .env lolos cek suffix. Cek nama juga —
+    # termasuk kunci SSH tanpa ekstensi (id_rsa), .npmrc/.netrc yang
+    # memuat token, dan folder kredensial (.ssh/.aws/dll).
+    name = target.name.lower()
+    if name in _BLOCKED_NAMES or name.startswith(".env."):
+        return True
+    if name.startswith("service-account") and name.endswith(".json"):
+        return True
+    if any(part.lower() in _BLOCKED_DIRS for part in target.parts):
         return True
     return target.suffix.lower() in BLOCKED_SUFFIXES
 
@@ -116,7 +129,7 @@ def list_files(project):
             if name.endswith(".bak"):
                 continue
             f = Path(dirpath) / name
-            if _is_loka_secret(f):
+            if f.is_symlink() or _is_blocked(f) or _is_loka_secret(f):
                 continue
             try:
                 size = f.stat().st_size
@@ -125,7 +138,7 @@ def list_files(project):
             files.append({"path": str(f.relative_to(root)), "size": size})
             if len(files) >= MAX_LIST_ENTRIES:
                 break
-        if len(files) >= MAX_LIST_ENTRIES:
+        if len(files) >= MAX_LIST_ENTRIES or len(dirs) >= MAX_LIST_ENTRIES:
             break
     files.sort(key=lambda f: f["path"])
     dirs.sort()
@@ -154,7 +167,9 @@ def write_file(project, rel, content):
         raise ValueError("file ini tidak boleh ditulis lewat API (kredensial/biner)")
     if _is_loka_secret(target):
         raise ValueError("file data Loka tidak boleh ditulis lewat API file project (rahasia server)")
-    data = (content or "").encode("utf-8")
+    if target.is_dir():
+        raise ValueError("path adalah folder, bukan file")
+    data = (content if isinstance(content, str) else str(content or "")).encode("utf-8")
     if len(data) > MAX_FILE_BYTES:
         raise ValueError(f"konten terlalu besar ({len(data)} byte, maks {MAX_FILE_BYTES})")
     backup = False
@@ -180,6 +195,15 @@ SECRET_JSON_KEYS = frozenset({
 })
 
 
+def _is_secret_key(key):
+    norm = str(key).lower().replace("-", "").replace("_", "")
+    return norm in {k.replace("-", "").replace("_", "")
+                    for k in SECRET_JSON_KEYS} or any(
+        w in norm for w in ("apikey", "token", "secret", "password",
+                            "passwd", "credential", "privatekey",
+                            "authorization", "authkey", "accesstoken"))
+
+
 def _redact_json_value(obj, redacted_paths, path=""):
     """Salinan obj dengan nilai rahasia dikosongkan (""), tanpa mengubah
     aslinya. redacted_paths diisi path field yang dihapus
@@ -191,8 +215,8 @@ def _redact_json_value(obj, redacted_paths, path=""):
         out = {}
         for key, value in obj.items():
             child = f"{path}.{key}" if path else str(key)
-            is_secret = key.lower() in SECRET_JSON_KEYS
-            if is_secret and isinstance(value, str) and value:
+            is_secret = _is_secret_key(key)
+            if is_secret and value not in ("", None, [], {}):
                 redacted_paths.append(child)
                 out[key] = ""
             elif is_secret and key.lower() in {"chat_id", "chatid"} and isinstance(value, int):
@@ -225,7 +249,10 @@ def _walk_backup(root, exclude_dir_names=frozenset(), include_loka_data=False):
             if name.endswith(".bak"):
                 continue
             f = Path(dirpath) / name
-            if _is_blocked(f):
+            # Symlink tidak ikut: targetnya bisa di luar folder project
+            # (mis. link.txt -> ~/.ssh/id_rsa) dan zipfile mengikuti
+            # symlink saat menulis arsip.
+            if f.is_symlink() or _is_blocked(f):
                 continue
             if not include_loka_data and _is_loka_secret(f):
                 continue
@@ -300,6 +327,12 @@ def _write_backup_zip(out, root, exclude_dir_names=frozenset(), redact_secrets=F
     return count, redacted
 
 
+def _safe_filename_prefix(prefix, fallback="backup"):
+    import re
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(prefix or "")).strip("-")
+    return slug or fallback
+
+
 def create_project_backup(project, filename_prefix=None):
     """Arsipkan seluruh file project jadi satu .zip di data/backups/
     (nama: <id-project>-<YYYYMMDD-HHMMSS>-<token-acak>.zip, atau
@@ -322,10 +355,44 @@ def create_project_backup(project, filename_prefix=None):
     token = secrets.token_hex(6)
     out_dir = LOKA_ROOT / "data" / "backups"
     out_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{filename_prefix}-{stamp}-{token}.zip" if filename_prefix else f"{slug}-{stamp}-{token}.zip"
+    filename = (f"{_safe_filename_prefix(filename_prefix)}-{stamp}-{token}.zip"
+                if filename_prefix else f"{slug}-{stamp}-{token}.zip")
     out = out_dir / filename
     count, _redacted = _write_backup_zip(out, root)
     return {"filename": filename, "size_bytes": out.stat().st_size, "files": count, "url": f"/backups/{filename}"}
+
+
+def _validate_zip_entries(zf):
+    """Batas zip-bomb: jumlah entri + total ukuran TIDAK terkompresi
+    dicek dari header sebelum file apa pun dibaca/ditulis. Body zip
+    50 MB bisa mengembang jadi GB tanpa cek ini."""
+    infos = [i for i in zf.infolist() if not i.is_dir()]
+    if len(infos) > MAX_BACKUP_FILES:
+        raise ValueError(f"terlalu banyak file di dalam zip (maks {MAX_BACKUP_FILES})")
+    total = sum(max(0, i.file_size) for i in infos)
+    if total > MAX_BACKUP_BYTES:
+        raise ValueError(
+            f"isi zip terlalu besar setelah dibuka (maks {MAX_BACKUP_BYTES // 1_000_000} MB)")
+    names = [i.filename for i in infos]
+    if len(set(names)) != len(names):
+        raise ValueError("zip berisi nama file ganda")
+    return infos
+
+
+def _read_zip_entry(zf, info, budget):
+    """Baca satu entri dengan batas keras (header file_size bisa
+    berbohong). budget = sisa byte yang boleh dibaca."""
+    chunks, got = [], 0
+    with zf.open(info) as fh:
+        while True:
+            chunk = fh.read(min(1024 * 1024, budget - got + 1))
+            if not chunk:
+                break
+            got += len(chunk)
+            if got > budget:
+                raise ValueError("isi zip melebihi batas ukuran setelah dibuka")
+            chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def restore_project_backup(project, zip_bytes):
@@ -346,6 +413,7 @@ def restore_project_backup(project, zip_bytes):
         zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
     except zipfile.BadZipFile:
         raise ValueError("file bukan .zip yang valid")
+    _validate_zip_entries(zf)
     root = _require_root(project)
     if not root.exists():
         raise ValueError("folder project tidak ditemukan di disk")
@@ -379,7 +447,7 @@ def restore_project_backup(project, zip_bytes):
             skipped.append(info.filename)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(zf.read(info.filename))
+        target.write_bytes(_read_zip_entry(zf, info, MAX_BACKUP_BYTES))
     return {
         "restored_files": len(entries) - len(skipped),
         "safety_backup": safety["filename"],
@@ -409,7 +477,7 @@ def create_data_backup(filename_prefix="loka-data"):
     token = secrets.token_hex(6)
     out_dir = root / "backups"
     out_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{filename_prefix}-{stamp}-{token}.zip"
+    filename = f"{_safe_filename_prefix(filename_prefix, 'loka-data')}-{stamp}-{token}.zip"
     out = out_dir / filename
     count, redacted = _write_backup_zip(out, root, exclude_dir_names={"backups"},
                                         redact_secrets=True)
@@ -452,6 +520,7 @@ def restore_data_backup(zip_bytes):
         zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
     except zipfile.BadZipFile:
         raise ValueError("file bukan .zip yang valid")
+    _validate_zip_entries(zf)
     names = zf.namelist()
     if "backup-manifest.json" in names:
         try:
@@ -502,7 +571,7 @@ def restore_data_backup(zip_bytes):
             skipped.append(info.filename)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(zf.read(info.filename))
+        target.write_bytes(_read_zip_entry(zf, info, MAX_BACKUP_BYTES))
     return {
         "restored_files": len(entries) - len(skipped),
         "safety_backup": safety_name,

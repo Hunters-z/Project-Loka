@@ -20,9 +20,14 @@ yang mengisi composer tanpa mengirim.
 - Tipografi: Plus Jakarta Sans (display, weight 800, tracking
   -0.035em), Inter/Plus Jakarta untuk UI, JetBrains Mono untuk cap
   status dan perintah. Semua self-hosted, offline penuh.
-- Gerak: satu easing `cubic-bezier(0.22,1,0.36,1)`; poster masuk
-  stagger fade-rise 14px (60/140/220/300ms), hanya transform/opacity,
-  mati total saat `prefers-reduced-motion`.
+- Gerak (motion premium): ease-out `cubic-bezier(0.22,1,0.36,1)`
+  untuk masuk/berubah, spring `cubic-bezier(0.34,1.56,0.64,1)`
+  khusus lepas-tekan tombol, durasi 200–300ms, stagger 50ms
+  (poster, nav, chip, isi modal, entrance GSAP/Motion). Tombol
+  ditekan skala 0,96. Modal/popover muncul dari tombol yang
+  diklik (origin di tombol + circular clip 280ms), sekeluarga
+  circular reveal tema 300ms. Hanya transform/opacity/clip-path,
+  mati total saat `prefers-reduced-motion` (termasuk skala tekan).
 - Aturan: logika tidak diubah demi tampilan; status yang ditampilkan
   selalu nyata (tidak ada aktivitas simulasi); nama brand lain tidak
   masuk kecuali nama provider; kreator skill hanya di Skill Library.

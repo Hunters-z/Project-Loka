@@ -70,13 +70,25 @@ def fetch_latest(repo, base_url, timeout=10):
     Mengembalikan (versi_str, None) kalau berhasil, atau
     (None, pesan_error) kalau gagal.
     """
-    if not repo or "/" not in repo:
-        return None, "repo belum diisi"
+    if not repo or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo or ""):
+        return None, "repo belum diisi / format repo tidak valid (owner/nama)"
     url = "%s/%s/main/VERSION" % (base_url.rstrip("/"), repo)
     req = urllib.request.Request(
         url, headers={"User-Agent": "Loka-Muse-update-check"})
+    class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            import urllib.parse as _up
+            target = _up.urljoin(req.full_url, newurl)
+            old, new = _up.urlparse(req.full_url), _up.urlparse(target)
+            if new.scheme not in ("http", "https") or \
+                    (new.hostname or "").lower() != (old.hostname or "").lower() or \
+                    (old.scheme == "https" and new.scheme == "http"):
+                raise ValueError("redirect cek update ditolak")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        opener = urllib.request.build_opener(_SameHostRedirect())
+        with opener.open(req, timeout=timeout) as r:
             text = r.read(200).decode("utf-8", "replace").strip()
     except Exception as e:
         return None, "tidak bisa mengambil %s: %s" % (url, e)

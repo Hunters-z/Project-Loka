@@ -22,6 +22,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 import time
 import urllib.error
@@ -65,7 +66,7 @@ def _coerce_config(cfg):
         if k not in DEFAULT_CONFIG:
             continue
         if k == "enabled":
-            out[k] = bool(v)
+            out[k] = v if isinstance(v, bool) else str(v).lower() not in ("false", "0", "no", "")
         elif k in ("adb_port", "last_port", "cdp_port", "cdp_timeout"):
             try:
                 out[k] = int(v)
@@ -104,7 +105,7 @@ def save_config(cfg):
                 CONFIG_FILE.with_suffix(".json.bak").write_bytes(CONFIG_FILE.read_bytes())
             except Exception:
                 pass
-        CONFIG_FILE.write_text(json.dumps(cfg, indent=2))
+        CONFIG_FILE.write_text(json.dumps(_coerce_config(cfg), indent=2))
         return True
     except Exception:
         return False
@@ -147,6 +148,15 @@ def _target(cfg):
     return "%s:%s" % (cfg["adb_host"], cfg["adb_port"] or cfg["last_port"])
 
 
+def _serial_prefix(cfg):
+    """-s <host:port> bila port diketahui: perintah adb mengarah ke
+    perangkat yang dikonfigurasi, bukan perangkat mana pun yang
+    kebetulan terhubung (konsisten dengan adb_apps.launch_app)."""
+    if cfg.get("adb_port") or cfg.get("last_port"):
+        return ["-s", _target(cfg)]
+    return []
+
+
 def is_connected(cfg=None):
     cfg = cfg or load_config()
     port = cfg["adb_port"] or cfg["last_port"]
@@ -160,6 +170,12 @@ def connect(port=None, cfg=None):
     """`adb connect 127.0.0.1:<port>`. Port dari argumen, lalu last_port."""
     cfg = cfg or load_config()
     port = port or cfg["adb_port"] or cfg["last_port"]
+    try:
+        port = int(port) if port else 0
+    except Exception:
+        return {"ok": False, "error": "port debug nirkabel harus angka"}
+    if port and not 1 <= port <= 65535:
+        return {"ok": False, "error": "port debug nirkabel di luar rentang 1-65535"}
     if not port:
         return {"ok": False, "error": (
             "port debug nirkabel belum diketahui — baca di HP: Pengaturan > "
@@ -220,7 +236,8 @@ def forward(cfg=None):
     if forward_active(cfg):
         return {"ok": True, "detail": "forward sudah aktif"}
     rc, out, err = _run_adb(
-        ["forward", _forward_spec(cfg), "localabstract:%s" % SOCKET_NAME],
+        _serial_prefix(cfg) + ["forward", _forward_spec(cfg),
+                               "localabstract:%s" % SOCKET_NAME],
         timeout=15)
     if rc is None:
         return {"ok": False, "error": "adb tidak ditemukan — di Termux: pkg install android-tools"}
@@ -231,17 +248,18 @@ def forward(cfg=None):
 
 def remove_forward(cfg=None):
     cfg = cfg or load_config()
-    rc, _, err = _run_adb(["forward", "--remove", _forward_spec(cfg)], timeout=10)
+    rc, _, err = _run_adb(_serial_prefix(cfg) + ["forward", "--remove", _forward_spec(cfg)], timeout=10)
     if rc is None:
         return {"ok": False, "error": "adb tidak ditemukan"}
     return {"ok": rc == 0, "detail": err or "forward dicabut"}
 
 
-def chrome_socket_present():
+def chrome_socket_present(cfg=None):
+    cfg = cfg or load_config()
     """Apakah Chrome mengekspos soket debugnya? Kalau tidak ada, Chrome Play
     Store di HP itu membatasi soket — fallback ke rencana Chromium."""
     rc, out, _ = _run_adb(
-        ["shell", "grep", "-a", SOCKET_NAME, "/proc/net/unix"], timeout=10)
+        _serial_prefix(cfg) + ["shell", "grep", "-a", SOCKET_NAME, "/proc/net/unix"], timeout=10)
     if rc is None:
         return False
     return rc == 0 and bool(out)
@@ -265,15 +283,18 @@ def launch_chrome(url=None, cfg=None):
     if not _valid_launch_url(url):
         return {"ok": False, "error": (
             "URL peluncuran tidak valid (harus http/https): %s" % str(url)[:100])}
-    rc, out, err = _run_adb([
+    # adb shell menggabung argumen jadi satu perintah shell di HP:
+    # URL tanpa quote bisa menyuntik perintah (&, ;, $()) atau pecah
+    # di '&' query string. shlex.quote membuat URL satu argumen utuh.
+    rc, out, err = _run_adb(_serial_prefix(cfg) + [
         "shell", "am", "start", "-n", CHROME_MAIN,
-        "-a", "android.intent.action.VIEW", "-d", url], timeout=15)
+        "-a", "android.intent.action.VIEW", "-d", shlex.quote(str(url))], timeout=15)
     if rc == 0:
         return {"ok": True, "detail": "Chrome diluncurkan: %s" % url}
     # Fallback: intent VIEW tanpa komponen (buka browser default).
-    rc2, out2, err2 = _run_adb([
+    rc2, out2, err2 = _run_adb(_serial_prefix(cfg) + [
         "shell", "am", "start",
-        "-a", "android.intent.action.VIEW", "-d", url], timeout=15)
+        "-a", "android.intent.action.VIEW", "-d", shlex.quote(str(url))], timeout=15)
     if rc2 == 0:
         return {"ok": True, "detail": "Browser diluncurkan: %s" % url}
     return {"ok": False, "error": "gagal meluncurkan Chrome: %s" % (err or out or err2 or out2)}
@@ -290,7 +311,7 @@ def cdp_get(path, cfg=None, timeout=None):
     try:
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout or cfg["cdp_timeout"]) as r:
-            return json.loads(r.read().decode()), None
+            return json.loads(r.read(1_000_001).decode()), None
     except Exception as e:
         return None, str(e)
 
@@ -364,7 +385,7 @@ def ensure(url=None, wait_s=10, cfg=None):
         return {"ok": True, "steps": steps, "browser": ver.get("Browser"),
                 "ws_url": ver.get("webSocketDebuggerUrl")}
     # CDP diam: Chrome mungkin belum jalan, atau soketnya memang dibatasi.
-    if not chrome_socket_present():
+    if not chrome_socket_present(cfg):
         steps.append("soket chrome_devtools_remote tidak ada — Chrome belum jalan, meluncurkan")
         r = launch_chrome(url, cfg)
         if not r["ok"]:
