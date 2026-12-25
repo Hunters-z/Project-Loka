@@ -317,9 +317,13 @@ Both actions use the `POST /api/server/restart` and
   **Settings → Agent behavior → Appearance Theme** — it applies to
   every page (chat, providers, Skill Library, Workflow, settings,
   modals), without a reload. The new theme spreads as a circle
-  from the clicked button (circular reveal, View Transitions API);
-  if the browser does not support it or `prefers-reduced-motion`
-  is on, the theme switches instantly with no animation.
+  from the clicked button (circular reveal, View Transitions API,
+  pure-CSS clip-path animation): 300ms on desktop, 550ms with a
+  gentler ease-out on mobile (≤640px) so it stays smooth on phone
+  GPUs — during the mobile reveal the modal backdrop blur is
+  briefly off and looping animations pause. If the browser does
+  not support it or `prefers-reduced-motion` is on, the theme
+  switches instantly with no animation.
 - The choice is saved in the browser (`localStorage` `loka_theme`);
   before you ever pick one, the theme follows your system preference.
 
@@ -608,7 +612,8 @@ disabled buttons do not move. Modals and popovers (provider,
 attachment, the `/skill` menu) emerge from the clicked button —
 the origin point sits on that button and a circular clip expands
 from it over 280ms — in the same family as the theme circular
-reveal (300ms from the toggle button, see Appearance Theme).
+reveal (300ms desktop, 550ms mobile from the toggle button, see
+Appearance Theme).
 All of that motion, including the button press scale, is fully
 off under `prefers-reduced-motion`. Loka's layout is fixed
 `h-dvh` with internal scrolling (chat/sidebar/inspector), so the

@@ -356,26 +356,69 @@
     html.dark ::selection { background: rgba(37,99,235,.45); color: #EFF6FF; }
 
     /* Circular reveal ganti tema: tema baru menyebar sebagai lingkaran
-       dari tombol toggle (View Transitions API, dianimasikan di
-       setTheme). Snapshot lama diam di bawah, snapshot baru di atas
-       terpotong clip-path lingkaran yang membesar dari titik tombol.
+       dari tombol toggle (View Transitions API, lihat setTheme).
+       Snapshot lama diam di bawah, snapshot baru di atas terpotong
+       clip-path lingkaran yang membesar dari titik tombol.
+       Animasi clip-path didefinisikan di CSS (bukan JS sesudah
+       transition.ready) supaya browser memulainya bersamaan dengan
+       pseudo-element snapshot — tanpa jeda 1 frame dan tanpa kerja
+       main-thread per frame. Desktop tetap 300ms seperti semula;
+       khusus mobile (≤640px) 550ms + ease-out cubic yang landai:
+       di HP versi lama 300ms dengan ease-out sangat curam membuat
+       tepi lingkaran melompat ratusan px di frame-frame awal lalu
+       merayap, terasa patah-patah.
        Tanpa dukungan View Transitions / saat reduced-motion, tema
        berganti seketika seperti sebelumnya (lihat setTheme). */
+    @keyframes loka-theme-reveal-clip {
+      from { clip-path: circle(0px at var(--loka-reveal-x, 50%) var(--loka-reveal-y, 50%)); }
+      to { clip-path: circle(var(--loka-reveal-r, 150vmax) at var(--loka-reveal-x, 50%) var(--loka-reveal-y, 50%)); }
+    }
     html.loka-theme-reveal::view-transition-old(root),
     html.loka-theme-reveal::view-transition-new(root) {
-      animation: none;
       mix-blend-mode: normal;
     }
     /* Selama reveal, matikan transition warna elemen: snapshot tema
        baru harus berwarna final, bukan warna tengah transition
-       (mis. tombol putih-di-putih sesaat di dalam lingkaran). */
+       (mis. tombol putih-di-putih sesaat di dalam lingkaran).
+       Animasi berulang (pulse/spin) di bawah snapshot juga dijeda
+       supaya tidak merebut frame dari reveal. */
     html.loka-theme-reveal *,
     html.loka-theme-reveal *::before,
-    html.loka-theme-reveal *::after { transition: none !important; }
-    html.loka-theme-reveal::view-transition-old(root) { z-index: 1; }
+    html.loka-theme-reveal *::after {
+      transition: none !important;
+      animation-play-state: paused !important;
+    }
+    /* Header/footer/toast hampir pekat (95%): blur di belakangnya
+       nyaris tak terlihat, tapi mahal dihitung ulang saat snapshot
+       tema baru diambil. Matikan hanya selama reveal. */
+    html.loka-theme-reveal .backdrop-blur-md {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+    html.loka-theme-reveal::view-transition-old(root) {
+      z-index: 1;
+      animation: none;
+    }
     html.loka-theme-reveal::view-transition-new(root) {
       z-index: 2;
-      clip-path: circle(0px at var(--loka-reveal-x, 50%) var(--loka-reveal-y, 50%));
+      will-change: clip-path;
+      /* Desktop: rasa lama dipertahankan persis (300ms). */
+      animation: loka-theme-reveal-clip 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @media (max-width: 640px) {
+      /* Mobile: lebih lama + ease-out landai supaya langkah tepi
+         lingkaran per frame kecil dan rata di GPU HP. */
+      html.loka-theme-reveal::view-transition-new(root) {
+        animation-duration: 550ms;
+        animation-timing-function: cubic-bezier(0.33, 1, 0.68, 1);
+      }
+      /* Blur backdrop modal (layar penuh) mahal dihitung ulang saat
+         snapshot tema baru diambil di HP; latarnya sudah digelapkan
+         rgba, jadi tanpa blur selama reveal nyaris tak terlihat. */
+      html.loka-theme-reveal .loka-modal-backdrop {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+      }
     }
     @media (prefers-reduced-motion: reduce) {
       ::view-transition-old(root),
@@ -4165,7 +4208,11 @@
             self._themePending = null;
             document.documentElement.classList.toggle('dark', target === 'dark');
             try { localStorage.setItem('loka_theme', target); } catch (e) {}
-            self.$nextTick(() => lucide.createIcons());
+            // Tanpa lucide.createIcons(): ikon matahari/bulan sudah
+            // dirender dan hanya berganti lewat x-show. createIcons
+            // memindai + mengganti ulang semua ikon di DOM — kerja
+            // main-thread besar tepat sebelum snapshot reveal diambil,
+            // bikin awal animasi tersendat di HP.
           };
           var root = document.documentElement;
           // Klik saat reveal masih berjalan: jangan tumpuk transisi
@@ -4186,6 +4233,7 @@
             root.classList.remove('loka-theme-reveal');
             root.style.removeProperty('--loka-reveal-x');
             root.style.removeProperty('--loka-reveal-y');
+            root.style.removeProperty('--loka-reveal-r');
             apply();
             return;
           }
@@ -4203,17 +4251,23 @@
           var rect = btn.getBoundingClientRect();
           var x = rect.left + rect.width / 2;
           var y = rect.top + rect.height / 2;
+          // +4px: tepi lingkaran benar-benar melewati sudut terjauh,
+          // tidak menyisakan piksel tema lama di sudut saat cleanup.
           var radius = Math.hypot(
             Math.max(x, window.innerWidth - x),
             Math.max(y, window.innerHeight - y)
-          );
+          ) + 4;
           // Penanda urutan: cleanup/callback transisi yang sudah
           // dilewati klik berikutnya tidak boleh menimpa tema baru.
           var seq = (this._themeRevealSeq = (this._themeRevealSeq || 0) + 1);
           this._themeRevealActive = true;
           this._themePending = target;
+          // Titik + radius akhir dibaca keyframes CSS
+          // loka-theme-reveal-clip; animasinya sendiri murni CSS
+          // supaya mulai seframe dengan snapshot, tanpa menunggu JS.
           root.style.setProperty('--loka-reveal-x', x + 'px');
           root.style.setProperty('--loka-reveal-y', y + 'px');
+          root.style.setProperty('--loka-reveal-r', radius + 'px');
           root.classList.add('loka-theme-reveal');
           var cleanup = function () {
             if (seq !== self._themeRevealSeq) return;
@@ -4223,6 +4277,7 @@
             root.classList.remove('loka-theme-reveal');
             root.style.removeProperty('--loka-reveal-x');
             root.style.removeProperty('--loka-reveal-y');
+            root.style.removeProperty('--loka-reveal-r');
           };
           var transition;
           try {
@@ -4239,20 +4294,10 @@
             return;
           }
           this._themeRevealTransition = transition;
-          transition.ready.then(function () {
-            root.animate(
-              { clipPath: [
-                'circle(0px at ' + x + 'px ' + y + 'px)',
-                'circle(' + radius + 'px at ' + x + 'px ' + y + 'px)'
-              ] },
-              {
-                duration: 300,
-                easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-                pseudoElement: '::view-transition-new(root)',
-                fill: 'forwards'
-              }
-            );
-          }).catch(function () { /* transisi dilewati klik berikutnya */ });
+          // Animasi clip-path berjalan dari CSS
+          // (loka-theme-reveal-clip; desktop 300ms, mobile 550ms);
+          // transition.finished menunggu animasi pseudo-element itu
+          // selesai sebelum cleanup melepas class reveal.
           transition.finished.catch(function () {}).then(cleanup);
         },
         toggleTheme(event) {
@@ -7571,7 +7616,8 @@
           easeOut: 'cubic-bezier(0.22, 1, 0.36, 1)',
           easeSpring: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
           durationMs: [200, 300], staggerMs: 50, pressScale: 0.96,
-          fromButton: true, circularRevealMs: 300
+          fromButton: true,
+          circularRevealMs: window.matchMedia('(max-width: 640px)').matches ? 550 : 300
         }
       };
       window.__lokaAnim = state;

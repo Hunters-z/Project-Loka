@@ -314,9 +314,12 @@ sama seperti endpoint `/api` lain.
   semua halaman (chat, provider, Skill Library, Workflow,
   pengaturan, modal), tanpa reload. Tema baru menyebar sebagai
   lingkaran dari tombol yang diklik (circular reveal, View
-  Transitions API); bila browser tidak mendukungnya atau
-  `prefers-reduced-motion` aktif, tema berganti seketika tanpa
-  animasi.
+  Transitions API, animasi clip-path murni CSS): desktop 300ms,
+  mobile (≤640px) 550ms dengan ease-out yang lebih landai supaya
+  mulus di GPU HP — selama reveal di mobile blur backdrop modal
+  dimatikan sesaat dan animasi berulang dijeda. Bila browser tidak
+  mendukungnya atau `prefers-reduced-motion` aktif, tema berganti
+  seketika tanpa animasi.
 - Pilihan tersimpan di browser (`localStorage` `loka_theme`);
   sebelum pernah memilih, tema mengikuti preferensi sistem.
 
@@ -595,7 +598,8 @@ kembali dengan easing spring `cubic-bezier(0.34, 1.56, 0.64, 1)`
 popover (provider, lampiran, menu `/skill`) muncul dari tombol
 yang diklik — titik asal di tombol itu, circular clip membesar
 dari sana selama 280ms — sekeluarga dengan circular reveal ganti
-tema (300ms dari tombol toggle, lihat Tema Tampilan). Semua
+tema (desktop 300ms, mobile 550ms dari tombol toggle, lihat Tema
+Tampilan). Semua
 gerak itu, termasuk skala tekan tombol, mati total saat
 `prefers-reduced-motion`. Layout Loka fixed `h-dvh` dengan scroll
 internal (chat/sidebar/inspector) sehingga window tidak scroll:
